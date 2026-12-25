@@ -274,6 +274,12 @@ async function writeVerification(executor: QueryExecutor, dealershipId: string, 
 
 export type DealershipMembership = { dealership: DealershipRecord; role: DealershipRole };
 
+/** Addis Ababa is both a city and a region, so the same name must not appear twice. */
+function publicArea({ subCity, city, region, address }: { subCity?: string | null; city?: string | null; region?: string | null; address?: string | null }) {
+  const parts = [subCity, city, region].map((part) => (part || "").trim()).filter(Boolean);
+  return parts.filter((part, index) => parts.findIndex((other) => other.toLowerCase() === part.toLowerCase()) === index).join(", ") || address || "Addis Ababa";
+}
+
 export async function getDealershipMembership(actor: Actor): Promise<DealershipMembership | null> {
   const owned = await query<DealershipRow>(`SELECT * FROM ${table("dealerships")} WHERE owner_user_id=$1 ORDER BY created_at ASC LIMIT 1`, [actor.subject]);
   if (owned.rows[0]) return { dealership: mapDealership(owned.rows[0]), role: "Owner" };
@@ -297,7 +303,7 @@ export async function getDealershipMembership(actor: Actor): Promise<DealershipM
 }
 
 export async function canAccessDealerWorkspace(actor: Actor) {
-  if (actor.role === "admin" || actor.role === "dealer") return true;
+  if (actor.role === "admin" || actor.role === "dealer" || actor.accountType === "individual_seller") return true;
   return Boolean(await getDealershipMembership(actor));
 }
 
@@ -465,7 +471,7 @@ export async function saveDealershipDraft(actor: Actor, input: DraftInput) {
       } else {
         sellerId = randomUUID();
         const sellerName = tradeNameRaw || legalName;
-        const area = [subCity, city, region].filter(Boolean).join(" · ") || address || "Addis Ababa";
+        const area = publicArea({ subCity, city, region, address });
         await executor.query(
           `INSERT INTO ${table("sellers")} (id,user_id,name,kind,verified,phone,whatsapp,email,area,initials,status,verification_status,description)
            VALUES ($1,$2,$3,'Dealership',false,$4,$5,$6,$7,$8,'Pending','Pending',$9)`,
@@ -501,7 +507,7 @@ export async function saveDealershipDraft(actor: Actor, input: DraftInput) {
     }
 
     const sellerName = tradeNameRaw || legalName;
-    const sellerArea = [subCity, city, region].filter(Boolean).join(" · ") || address || "Addis Ababa";
+    const sellerArea = publicArea({ subCity, city, region, address });
     if (sellerId) {
       await executor.query(
         `UPDATE ${table("sellers")} SET name=$2,kind='Dealership',phone=coalesce($3,phone),whatsapp=coalesce($4,whatsapp),email=coalesce($5,email),area=$6,initials=$7,updated_at=now() WHERE id=$1`,
@@ -854,7 +860,7 @@ export async function getAdminDealerships(actor: Actor): Promise<AdminDealership
 
 async function syncSeller(executor: QueryExecutor, dealership: DealershipRecord, values: { status: "Pending" | "Approved" | "Rejected"; verified: boolean; verificationStatus: string }) {
   if (!dealership.sellerId) return;
-  const area = [dealership.subCity, dealership.city, dealership.region].filter(Boolean).join(" · ") || dealership.address || "Addis Ababa";
+  const area = publicArea(dealership);
   await executor.query(
     `UPDATE ${table("sellers")} SET status=$2,verified=$3,verification_status=$4,name=coalesce($5,name),phone=coalesce($6,phone),whatsapp=coalesce($7,whatsapp),email=coalesce($8,email),area=$9,updated_at=now() WHERE id=$1`,
     [dealership.sellerId, values.status, values.verified, values.verificationStatus, dealership.tradeName || dealership.legalName, dealership.businessPhone, dealership.businessPhone ? phoneDigits(dealership.businessPhone) : null, dealership.businessEmail, area],
@@ -908,7 +914,7 @@ export async function reviewDealership(actor: Actor, id: string, action: string,
       verificationLevel = requestedLevel as DealershipVerificationLevel;
       const expiryTimestamp = `${dealership.licenseExpiryDate}T23:59:59.000Z`;
       await executor.query(
-        `UPDATE ${table("dealerships")} SET status='Approved',verification_level=$2,reviewed_by=$3,reviewed_at=now(),identity_reviewed_by=$3,identity_reviewed_at=now(),identity_review_note=$4,representative_fayda_status='Verified',rejection_reason=NULL,authorization_confirmed=true,expires_at=$5,updated_at=now() WHERE id=$1`,
+        `UPDATE ${table("dealerships")} SET status='Approved',verification_level=$2,reviewed_by=$3,reviewed_at=now(),identity_reviewed_by=$3,identity_reviewed_at=now(),identity_review_note=$4,representative_fayda_status=CASE WHEN EXISTS (SELECT 1 FROM ${table("users")} u WHERE u.id=owner_user_id AND u.fayda_verified_at IS NOT NULL) THEN 'Verified' ELSE representative_fayda_status END,rejection_reason=NULL,authorization_confirmed=true,expires_at=$5,updated_at=now() WHERE id=$1`,
         [id, verificationLevel, actor.subject, note || "Representative identity evidence reviewed manually by administrator.", expiryTimestamp],
       );
       await executor.query(`UPDATE ${table("dealership_documents")} SET status='Accepted',updated_at=now() WHERE dealership_id=$1 AND status='Pending'`, [id]);
@@ -918,7 +924,7 @@ export async function reviewDealership(actor: Actor, id: string, action: string,
          SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS (SELECT 1 FROM ${table("dealership_license_history")} h WHERE h.dealership_id=$1 AND h.license_number=$2 AND h.expiry_date=$4)`,
         [id, dealership.licenseNumber, dealership.licenseIssueDate, dealership.licenseExpiryDate, dealership.issuingAuthority, actor.subject],
       );
-      await executor.query(`UPDATE ${table("dealership_owners")} SET fayda_status='Verified',updated_at=now() WHERE dealership_id=$1 AND user_id=$2`, [id, dealership.ownerUserId]);
+      await executor.query(`UPDATE ${table("dealership_owners")} SET fayda_status='Verified',updated_at=now() WHERE dealership_id=$1 AND user_id=$2 AND EXISTS (SELECT 1 FROM ${table("users")} u WHERE u.id=$2 AND u.fayda_verified_at IS NOT NULL)`, [id, dealership.ownerUserId]);
       await writeVerification(executor, id, "approved", statusFrom, statusTo, reason || null, actor.subject, { verificationLevel, ownerEmail, identityConfirmed: true });
     } else if (action === "reject") {
       if (reason.length < 5) throw new DealershipError("A rejection reason of 5-500 characters is required.", 400);
@@ -939,7 +945,7 @@ export async function reviewDealership(actor: Actor, id: string, action: string,
       const ready = missingRequiredDocuments(docs).length === 0;
       statusTo = ready && dealership.verificationLevel !== "None" ? "Approved" : "Submitted";
       if (statusTo === "Approved") {
-        await executor.query(`UPDATE ${table("dealerships")} SET status='Approved',rejection_reason=NULL,reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1`, [id, actor.subject]);
+        await executor.query(`UPDATE ${table("dealerships")} SET status='Approved',rejection_reason=NULL,expires_at=$3,reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1`, [id, actor.subject, dealership.licenseExpiryDate ? `${dealership.licenseExpiryDate}T23:59:59.000Z` : dealership.expiresAt]);
         await syncSeller(executor, dealership, { status: "Approved", verified: true, verificationStatus: "Verified" });
       } else {
         await executor.query(`UPDATE ${table("dealerships")} SET status='Submitted',rejection_reason=NULL,submitted_at=now(),reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$1`, [id, actor.subject]);

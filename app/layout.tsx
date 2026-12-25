@@ -5,7 +5,7 @@ import { Header } from "@/components/Header";
 import { BottomNav } from "@/components/BottomNav";
 import { FavoritesProvider } from "@/components/FavoritesProvider";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
-import { getDemoSession } from "@/lib/auth";
+import { getSession } from "@/lib/auth";
 
 const manrope = localFont({
   src: [{ path: "./fonts/manrope-latin-variable.woff2", weight: "200 800", style: "normal" }],
@@ -16,47 +16,41 @@ const manrope = localFont({
   adjustFontFallback: "Arial",
 });
 
-const newsreader = localFont({
-  src: [
-    { path: "./fonts/newsreader-latin-variable.woff2", weight: "200 800", style: "normal" },
-    { path: "./fonts/newsreader-latin-variable-italic.woff2", weight: "200 800", style: "italic" },
-  ],
-  variable: "--font-newsreader",
+const inter = localFont({
+  src: [{ path: "./fonts/inter-latin-variable.woff2", weight: "100 900", style: "normal" }],
+  variable: "--font-inter",
   display: "swap",
   preload: false,
-  fallback: ["Georgia", "serif"],
-  adjustFontFallback: "Times New Roman",
+  fallback: ["Arial", "sans-serif"],
+  adjustFontFallback: "Arial",
 });
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"),
-  title: { default: "CarMart Ethiopia | Exceptional cars, thoughtfully found", template: "%s | CarMart Ethiopia" },
-  description: "Discover exceptional vehicles from verified sellers across Ethiopia. Clear ETB pricing, detailed listings, and a premium mobile-first marketplace.",
+  title: { default: "CarMart Ethiopia | Cars for sale in Ethiopia", template: "%s | CarMart Ethiopia" },
+  description: "New and used cars for sale in Ethiopia, priced in birr. Compare photos, specifications, and mileage, then contact the seller yourself.",
   applicationName: "CarMart Ethiopia",
-  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "CarMart Ethiopia" },
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "CarMart Ethiopia" },
   formatDetection: { telephone: false },
   icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
-  openGraph: { title: "CarMart Ethiopia", description: "Exceptional cars. Thoughtfully found.", type: "website", images: ["/images/hero-g-wagon.jpg"] },
+  openGraph: { title: "CarMart Ethiopia", description: "New and used cars for sale in Ethiopia, priced in birr.", type: "website", images: ["/images/hero-g-wagon.jpg"] },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f5ef" },
-    { media: "(prefers-color-scheme: dark)", color: "#0e2f25" },
-  ],
+  themeColor: "#ffffff",
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const session = await getDemoSession();
+  const session = await getSession();
   return (
-    <html lang="en" className={`${manrope.variable} ${newsreader.variable}`}>
+    <html lang="en" className={`${manrope.variable} ${inter.variable}`}>
       <body>
         <FavoritesProvider initialUser={session ? { subject: session.subject, role: session.role } : null}>
           <a className="skip-link" href="#main-content">Skip to main content</a>
-          <Header />
+          <Header user={session ? { role: session.role, accountType: session.accountType } : null} />
           <div className="site-main" id="main-content" tabIndex={-1}>{children}</div>
           <BottomNav />
           <ServiceWorkerRegister />

@@ -68,6 +68,30 @@ export async function registerAccount(input: RegisterInput, request: Request) {
   return { id: userId, name: fullName, email, phone, role, accountType, session };
 }
 
+/**
+ * Lets a signed-in buyer (including every new Google account) start selling.
+ * This grants no more than registering as a seller does: listings and
+ * dealerships still need approval before anything is public.
+ */
+export async function upgradeAccount(userId: string, input: { accountType?: unknown; phone?: unknown }) {
+  const accountType = String(input.accountType || "");
+  if (!["individual_seller", "dealer"].includes(accountType)) throw new RepositoryError("Choose private seller or dealership.", 400);
+  const phone = input.phone ? normalizeEthiopianPhone(input.phone) : null;
+  if (input.phone && !phone) throw new RepositoryError("Enter a valid Ethiopian mobile number, for example 0911 123 456.", 400);
+  const current = (await query<{ role: string; account_type: string; phone: string | null; is_demo: boolean }>(`SELECT role,account_type,phone,is_demo FROM ${table("users")} WHERE id=$1 AND status='Active'`, [userId])).rows[0];
+  if (!current) throw new RepositoryError("Account not found.", 404);
+  if (current.role !== "customer") throw new RepositoryError("This account can already sell.", 409);
+  if (!current.phone && !phone) throw new RepositoryError("Add a mobile number so CarMart can reach you about your listing.", 400);
+  try {
+    await query(`UPDATE ${table("users")} SET account_type=$2,role=$3,phone=coalesce(phone,$4),updated_at=now() WHERE id=$1`, [userId, accountType, accountType === "dealer" ? "dealer" : "customer", phone]);
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") throw new RepositoryError("That phone number belongs to another account.", 409);
+    throw error;
+  }
+  await logAudit({ actorUserId: userId, action: "account.upgraded", entity: "user", recordId: userId, metadata: { from: current.account_type, to: accountType } });
+  return { accountType };
+}
+
 function createSessionIpHash(request: Request) {
   try { return hashSessionToken(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown").slice(0, 32); } catch { return undefined; }
 }

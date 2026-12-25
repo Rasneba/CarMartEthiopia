@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Download, Share, Smartphone } from "lucide-react";
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
@@ -30,6 +29,13 @@ export function PwaInstallCard() {
   }
 
   return (
-    <section className="pwa-install-card" id="install"><span className="pwa-install-icon">{installed ? <Check size={25} /> : <Smartphone size={25} />}</span><div><p className="eyebrow">PROGRESSIVE WEB APP</p><h2>{installed ? "CarMart Ethiopia is installed" : "Install CarMart Ethiopia"}</h2><p>{installed ? "Open the marketplace from your home screen in standalone mode." : "Add the marketplace to your home screen for fast, app-like access—no Play Store required."}</p>{instructions && !installed && <div className="pwa-instructions"><p><strong>{ios ? "On iPhone or iPad" : "On Android"}</strong></p><p>{ios ? "Tap Share in Safari, then choose Add to Home Screen." : "Open your browser menu (⋮), then choose Install app or Add to Home screen."}</p><p>Public pages and static assets may work offline. Account, dealer, admin, and draft data are never publicly cached.</p></div>}</div>{!installed && <button type="button" className="button button-primary" onClick={install}>{prompt ? <Download size={18} /> : <Share size={18} />}{prompt ? "Install app" : "How to install"}</button>}</section>
+    <section className="pwa-install-card" id="install">
+      <div>
+        <h2>{installed ? "CarMart is installed" : "Install the app"}</h2>
+        <p>{installed ? "Open it from your home screen." : "Add CarMart to your home screen. It is small and needs no app store."}</p>
+        {instructions && !installed && <p className="pwa-instructions" role="status">{ios ? "In Safari, tap Share, then Add to Home Screen." : "Open your browser menu, then choose Install app or Add to Home screen."}</p>}
+      </div>
+      {!installed && <button type="button" className="button button-outline" onClick={install} aria-expanded={prompt ? undefined : instructions}>{prompt ? "Install" : "How to install"}</button>}
+    </section>
   );
 }

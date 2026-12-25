@@ -1,10 +1,10 @@
 /* CarMart Ethiopia public-only service worker. */
-const VERSION = "carmart-v1";
+const VERSION = "carmart-v2";
 const PUBLIC_CACHE = `${VERSION}-public`;
 const ASSET_CACHE = `${VERSION}-assets`;
 const OFFLINE_URL = "/offline";
-const PRIVATE_PREFIXES = ["/api/", "/admin", "/dealer", "/account", "/login", "/sell", "/favorites"];
-const PUBLIC_NAVIGATION = new Set(["/", "/cars", "/offline"]);
+const PRIVATE_PREFIXES = ["/api", "/admin", "/dealer", "/dealership", "/account", "/login", "/sell", "/favorites"];
+const PUBLIC_NAVIGATION = new Set(["/", "/cars", "/dealerships", "/offline"]);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(ASSET_CACHE).then((cache) => cache.addAll([OFFLINE_URL, "/icons/icon-192.png", "/icons/icon-512.png"])).then(() => self.skipWaiting()));
@@ -20,7 +20,7 @@ function hasSessionCookie(request) {
 }
 
 function isPrivateRequest(request, url) {
-  return PRIVATE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix)) || hasSessionCookie(request);
+  return PRIVATE_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) || hasSessionCookie(request);
 }
 
 function isPublicPage(url) {

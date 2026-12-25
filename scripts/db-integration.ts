@@ -14,7 +14,7 @@ async function main() {
   const { RepositoryError } = repository;
   const schema = db.databaseSchema();
   const migrated = await applyMigrations(schema);
-  assert.equal(migrated.version, 4);
+  assert.equal(migrated.version, 5);
   await applyMigrations(schema);
   await seedDatabase();
   await seedDatabase();
@@ -34,23 +34,28 @@ async function main() {
   const dealer = { subject: "demo-dealer", role: "dealer", demo: true } as const;
   const otherDealer = { subject: "user-102", role: "dealer", demo: true } as const;
   const admin = { subject: "demo-admin", role: "admin", demo: true } as const;
-  const publicId = "mercedes-g63-2023";
+  const demoId = "mercedes-g63-2023";
+  const publicId = "tg-435208-suzuki-dzire-2022";
+  const secondPublicId = "tg-435213-byd-song-plus-2025";
 
   const publicListings = await repository.getPublicVehicles();
-  assert.equal(publicListings.length, 59);
+  assert.equal(publicListings.length, 50);
   assert.equal(publicListings.every((vehicle) => !["+251911000000", "251911000000", "+251911111111", "251900000000"].includes(vehicle.seller.phone) && !["251911000000", "251911111111", "251900000000"].includes(vehicle.seller.whatsapp)), true, "placeholder seller contacts must not be exposed publicly");
   assert.equal(publicListings.some((vehicle) => vehicle.seller.whatsapp === "251911282070" && vehicle.seller.phone === "+251911282070"), true, "authorized CarMart Ethiopia contact is exposed on its public listings");
   assert.equal(publicListings.some((vehicle) => vehicle.id === "dealer-pending-1"), false);
   assert.equal(await repository.getVehicleForActor("dealer-pending-1", null), null);
+  assert.equal(await repository.getVehicleForActor(demoId, null), null, "seeded demo listings must never be public");
+  assert.equal((await repository.getVehicleForActor(demoId, admin))?.id, demoId, "seeded demo listings are kept");
+  assert.deepEqual((await repository.getPublicDealerships()).map((dealer) => [dealer.id, dealer.badge, dealer.listings]), [["seller-carmart-ethiopia", "", 50]], "no dealership shows a badge without an approved case");
   assert.equal((await repository.getVehicleForActor("dealer-pending-1", dealer))?.id, "dealer-pending-1");
   assert.equal(await repository.getVehicleForActor("dealer-pending-1", otherDealer), null);
   console.log("✓ public catalog and authorized pending-listing previews");
 
   assert.deepEqual(await repository.syncFavorites(customer.subject, [publicId, "dealer-pending-1", "not valid"]), [publicId]);
-  assert.deepEqual((await repository.syncFavorites(customer.subject, ["toyota-land-cruiser-2022"])).sort(), [publicId, "toyota-land-cruiser-2022"].sort());
+  assert.deepEqual((await repository.syncFavorites(customer.subject, [secondPublicId])).sort(), [publicId, secondPublicId].sort());
   assert.equal((await repository.getAccountData(customer)).favorites, 2);
   await repository.setFavorite(customer.subject, publicId, false);
-  assert.deepEqual(await repository.getFavoriteIds(customer.subject), ["toyota-land-cruiser-2022"]);
+  assert.deepEqual(await repository.getFavoriteIds(customer.subject), [secondPublicId]);
   await assert.rejects(() => repository.setFavorite(customer.subject, "dealer-pending-1", true), (error: unknown) => error instanceof RepositoryError && error.status === 404);
   await repository.clearFavorites(customer.subject);
   assert.deepEqual(await repository.getFavoriteIds(customer.subject), []);
@@ -195,6 +200,59 @@ async function main() {
   await assert.rejects(() => repository.deleteListingPhoto(individual, requestSale.id, salePhotos.rows[1].id), (error: unknown) => error instanceof RepositoryError && error.status === 400);
   assert.equal(await repository.deleteListingPhoto(dealer, requestSale.id, salePhotos.rows[1].id), null);
   console.log("✓ individual seller submission, price-on-request listing, extended metadata, and photo deletion protection");
+
+  const editable = await repository.getListingForEdit(individual, requestSale.id);
+  assert.equal(editable?.vehicle.trim, "Base");
+  assert.equal(await repository.getListingForEdit(dealer, requestSale.id), null);
+  const individualSeller = (await repository.getDealerData(individual)).seller!;
+  assert.equal(individualSeller.kind, "Private seller", "the account type decides the seller type");
+  await repository.moderate(admin, "dealer", individualSeller.id, "approve", "");
+  await repository.moderate(admin, "listing", requestSale.id, "approve", "");
+  const approvedSale = (await repository.getVehicleForActor(requestSale.id, null))!;
+  assert.equal(approvedSale.seller.verified, false, "publishing permission is not a verification badge");
+  assert.equal(approvedSale.seller.phone, "", "contacts stay private until the seller opts in");
+  const keptPhoto = salePhotos.rows[1].id;
+  const update = { ...listingInput, trim: "Base", interiorColor: "Black", importStatus: "Duty paid", registrationStatus: "Clean", price: 4_200_000, priceOnRequest: false, contactPublic: true };
+  const priced = await repository.updateListing(individual, requestSale.id, update, [], [keptPhoto]);
+  assert.equal(priced?.review, false);
+  assert.equal((await repository.getVehicleForActor(requestSale.id, null))?.price, 4_200_000);
+  assert.equal(await repository.updateListing(dealer, requestSale.id, update, [], [keptPhoto]), null);
+  await assert.rejects(() => repository.updateListing(individual, requestSale.id, update, [], []), RepositoryError);
+  const thirdPhoto = { ...photo, clientId: "third-photo" };
+  const changed = await repository.updateListing(individual, requestSale.id, { ...update, model: "Renamed" }, [thirdPhoto], ["third-photo", keptPhoto]);
+  assert.deepEqual([changed?.review, changed?.moderationStatus, changed?.photoCount], [true, "Pending", 2]);
+  assert.equal(await repository.getVehicleForActor(requestSale.id, null), null, "changed claims need a new review");
+  console.log("✓ full listing edits: price goes live, changed claims return to review, photos reorder, other sellers are refused");
+
+  const { upgradeAccount } = await import("@/lib/accounts");
+  await assert.rejects(() => upgradeAccount(registered.id, { accountType: "admin" }), RepositoryError);
+  await upgradeAccount(registered.id, { accountType: "individual_seller" });
+  await upgradeAccount(registered.id, { accountType: "dealer" });
+  assert.equal((await db.query<{ role: string }>(`SELECT role FROM ${db.table("users")} WHERE id=$1`, [registered.id])).rows[0].role, "dealer");
+  await assert.rejects(() => upgradeAccount(admin.subject, { accountType: "individual_seller" }), RepositoryError);
+
+  const google = await import("@/lib/oauth-server");
+  const newProfile = google.normalizeGoogleUser({ id: "g-1", email: "New.Google@Example.com", verified_email: true, name: "New Google" });
+  assert.deepEqual([newProfile.sub, newProfile.email, newProfile.email_verified], ["g-1", "new.google@example.com", true]);
+  const created = await google.findOrCreateGoogleUser(newProfile, request);
+  assert.equal(created.isNew, true);
+  assert.equal((await google.findOrCreateGoogleUser({ ...newProfile, email: "changed@example.com" }, request)).user.id, created.user.id, "returning users are matched by Google id");
+  const buyerProfile = google.normalizeGoogleUser({ sub: "g-2", email: "real.buyer@example.com", email_verified: true });
+  await assert.rejects(() => google.findOrCreateGoogleUser(buyerProfile, request), /google_password_account/);
+  await assert.rejects(() => google.findOrCreateGoogleUser({ ...newProfile, sub: "g-3", email: "x@example.com", email_verified: false }, request), /google_email_unverified/);
+  assert.equal((await google.findOrCreateGoogleUser(buyerProfile, request, registered.id)).user.id, registered.id);
+  await assert.rejects(() => google.findOrCreateGoogleUser(buyerProfile, request, individualReg.id), /google_email_mismatch/);
+  console.log("✓ account upgrade and Google account creation, matching, and safe linking");
+
+  const cover = await repository.saveSellerImage(realDealer, "cover", { mimeType: "image/png", data: photo.data });
+  assert.equal(await repository.getSellerImage(cover.sellerId, "cover", null), null, "images of unapproved dealerships stay private");
+  assert.ok(await repository.getSellerImage(cover.sellerId, "cover", realDealer));
+  await assert.rejects(() => repository.saveSellerImage(individual, "cover", { mimeType: "image/png", data: photo.data }), RepositoryError);
+  const viewsBefore = (await repository.getVehicleForActor(publicId, null))!.views;
+  await repository.recordListingView(publicId);
+  assert.equal((await repository.getVehicleForActor(publicId, null))!.views, viewsBefore + 1);
+  assert.equal((await repository.getBuyerInquiries(customer))[0].listingId, publicId);
+  console.log("✓ dealership images, view counting, and buyer inquiry history");
 
   console.log("Database integration checks passed. No external database was used.");
 }

@@ -11,7 +11,7 @@ export function FavoriteButton({ vehicleId, vehicleName, className, showLabel = 
     <button
       type="button"
       className={cn("favorite-button", active && "is-active", showLabel && "favorite-with-label", className)}
-      aria-label={active ? `Remove ${vehicleName} from favorites` : `Save ${vehicleName} to favorites`}
+      aria-label={active ? `Remove ${vehicleName} from saved cars` : `Save ${vehicleName}`}
       aria-pressed={active}
       disabled={!ready}
       onClick={(event) => {

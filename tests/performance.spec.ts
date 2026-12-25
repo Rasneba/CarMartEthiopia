@@ -48,7 +48,7 @@ test("cold throttled mobile production load preserves good LCP, CLS, and progres
       lazyLoading: lazy?.getAttribute("loading"),
       fontLoaded: document.fonts.check(`16px ${getComputedStyle(document.body).fontFamily.split(",")[0]}`),
       fontFamily: getComputedStyle(document.body).fontFamily,
-      serifFamily: getComputedStyle(document.querySelector(".hero h1 em")!).fontFamily,
+      headingFamily: getComputedStyle(document.querySelector("h1")!).fontFamily,
       scriptKB: Math.round(resources.filter((entry) => entry.initiatorType === "script").reduce((total, entry) => total + entry.transferSize, 0) / 1024),
       imageKB: Math.round(resources.filter((entry) => entry.initiatorType === "image").reduce((total, entry) => total + entry.transferSize, 0) / 1024),
     };
@@ -63,8 +63,8 @@ test("cold throttled mobile production load preserves good LCP, CLS, and progres
   expect(result.heroLoaded).toBeTruthy();
   expect(result.lazyLoading).toBe("lazy");
   expect(result.fontLoaded).toBeTruthy();
-  expect(result.fontFamily.toLowerCase()).toContain("manrope");
-  expect(result.serifFamily.toLowerCase()).toContain("newsreader");
+  expect(result.fontFamily.toLowerCase()).toContain("inter");
+  expect(result.headingFamily.toLowerCase()).toContain("manrope");
   expect(imageTypes.length).toBeGreaterThan(0);
   expect(imageTypes.every((type) => /image\/(avif|webp)/.test(type))).toBeTruthy();
   await context.close();

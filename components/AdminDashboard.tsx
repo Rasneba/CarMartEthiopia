@@ -2,19 +2,19 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { BarChart3, Building2, Car, CheckCircle2, Clock, FileText, LayoutDashboard, MessageSquare, Search, ShieldCheck, Users, XCircle } from "lucide-react";
-import { DashboardShell, type DashboardTab } from "./DashboardShell";
-import { MobileSheet } from "./MobileSheet";
-import { formatPrice } from "@/lib/vehicles";
+import { useCallback, useState } from "react";
+import { Car, LayoutDashboard, MessageSquare, Store, Users } from "lucide-react";
 import type { AdminDealerRecord, AdminInquiryRecord, AdminListingRecord, AdminUserRecord } from "@/lib/repository";
-import { cn } from "@/lib/utils";
+import { formatPrice, locationLabel, mileageLabel, statedFeatures, vehicleTitle } from "@/lib/vehicles";
+import { DashboardShell, type DashboardMessage, type DashboardTab } from "./DashboardShell";
+import { EmptyState } from "./EmptyState";
+import { MobileSheet } from "./MobileSheet";
+import { SpecificationList } from "./SpecificationList";
+import { StatusBadge, listingState } from "./StatusBadge";
 
-const tabs: DashboardTab[] = [{ id: "overview", label: "Overview", icon: LayoutDashboard }, { id: "listings", label: "Listings", icon: Car }, { id: "dealers", label: "Dealers", icon: ShieldCheck }, { id: "users", label: "Users", icon: Users }, { id: "inquiries", label: "Inquiries", icon: MessageSquare }];
-type ListingRecord = AdminListingRecord;
-type DealerRecord = AdminDealerRecord;
-type UserRecord = AdminUserRecord;
-type InquiryRecord = AdminInquiryRecord;
+type Selection = { type: "listing"; item: AdminListingRecord } | { type: "dealer"; item: AdminDealerRecord } | { type: "user"; item: AdminUserRecord } | { type: "inquiry"; item: AdminInquiryRecord };
+
+const demoTag = <span className="status-badge">Demo, hidden from buyers</span>;
 
 export function AdminDashboard({ initialListings, initialDealers, initialUsers, initialInquiries }: { initialListings: AdminListingRecord[]; initialDealers: AdminDealerRecord[]; initialUsers: AdminUserRecord[]; initialInquiries: AdminInquiryRecord[] }) {
   const [activeTab, setActiveTab] = useState("overview");
@@ -23,128 +23,124 @@ export function AdminDashboard({ initialListings, initialDealers, initialUsers, 
   const [users, setUsers] = useState(initialUsers);
   const [inquiries, setInquiries] = useState(initialInquiries);
   const [listingFilter, setListingFilter] = useState("Pending");
+  const [listingQuery, setListingQuery] = useState("");
+  const [dealerFilter, setDealerFilter] = useState("Pending");
   const [userQuery, setUserQuery] = useState("");
-  const [selectedListing, setSelectedListing] = useState<ListingRecord | null>(null);
-  const [selectedDealer, setSelectedDealer] = useState<DealerRecord | null>(null);
-  const [selectedUser, setSelectedUser] = useState<UserRecord | null>(null);
-  const [selectedInquiry, setSelectedInquiry] = useState<InquiryRecord | null>(null);
-  const [documentType, setDocumentType] = useState("registration");
+  const [selection, setSelection] = useState<Selection | null>(null);
   const [reason, setReason] = useState("");
   const [reviewError, setReviewError] = useState("");
   const [busy, setBusy] = useState("");
-  const [notice, setNotice] = useState("");
+  const [message, setMessage] = useState<DashboardMessage>(null);
+  const dismiss = useCallback(() => setMessage(null), []);
 
-  useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(""), 5000); return () => window.clearTimeout(timer); }, [notice]);
-  const filteredListings = listings.filter((listing) => listingFilter === "All" || listing.status === listingFilter);
-  const filteredUsers = useMemo(() => users.filter((user) => `${user.name} ${user.email} ${user.role}`.toLowerCase().includes(userQuery.toLowerCase())), [users, userQuery]);
-  const pendingListings = listings.filter((listing) => listing.status === "Pending").length;
-  const pendingDealers = dealers.filter((dealer) => dealer.status === "Pending").length;
-  const openInquiries = inquiries.filter((inquiry) => inquiry.status === "Open").length;
-  const notifications = [
-    ...listings.filter((listing) => listing.status === "Pending").slice(0, 2).map((listing) => ({ title: "Listing needs review", detail: `${listing.vehicle.brand} ${listing.vehicle.model}` })),
-    ...dealers.filter((dealer) => dealer.status === "Pending").slice(0, 1).map((dealer) => ({ title: "Dealer needs verification", detail: dealer.name })),
-    ...inquiries.filter((inquiry) => inquiry.status === "Open").slice(0, 1).map((inquiry) => ({ title: "Open saved inquiry", detail: inquiry.vehicle })),
+  const pendingListings = listings.filter((listing) => listing.status === "Pending");
+  const pendingDealers = dealers.filter((dealer) => dealer.status === "Pending");
+  const openInquiries = inquiries.filter((inquiry) => inquiry.status === "Open");
+  const shownListings = listings.filter((listing) => (listingFilter === "All" || listing.status === listingFilter) && `${vehicleTitle(listing.vehicle)} ${listing.vehicle.seller.name}`.toLowerCase().includes(listingQuery.trim().toLowerCase()));
+  const shownDealers = dealers.filter((dealer) => dealerFilter === "All" || dealer.status === dealerFilter);
+  const shownUsers = users.filter((user) => `${user.name} ${user.email} ${user.role}`.toLowerCase().includes(userQuery.trim().toLowerCase()));
+  const sellerOf = (listing: AdminListingRecord) => dealers.find((dealer) => dealer.id === listing.vehicle.seller.id);
+  const tabs: DashboardTab[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard }, { id: "listings", label: "Listings", icon: Car, count: pendingListings.length }, { id: "dealers", label: "Sellers", icon: Store, count: pendingDealers.length },
+    { id: "users", label: "Users", icon: Users }, { id: "inquiries", label: "Inquiries", icon: MessageSquare, count: openInquiries.length },
   ];
 
-  async function moderate(entity: string, id: string, action: string, moderationReason = "") {
-    const response = await fetch("/api/admin/moderation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ entity, id, action, reason: moderationReason }) });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Moderation could not be completed.");
-    return data;
-  }
+  function open(next: Selection) { setSelection(next); setReason(""); setReviewError(""); }
 
-  function openReview<T>(setter: (value: T) => void, value: T) {
-    setter(value);
-    setReason("");
+  async function decide(action: string, needsReason: string | false = false) {
+    if (!selection || busy) return;
+    if (needsReason && reason.trim().length < 5) { setReviewError(needsReason); return; }
+    setBusy(action);
     setReviewError("");
-    setDocumentType("registration");
-  }
-
-  async function listingDecision(action: "approve" | "reject") {
-    if (!selectedListing) return;
-    if (action === "reject" && reason.trim().length < 5) { setReviewError("Add a rejection reason of at least 5 characters."); return; }
-    setBusy(action);
+    const id = selection.type === "listing" ? selection.item.vehicle.id : selection.item.id;
     try {
-      await moderate("listing", selectedListing.vehicle.id, action, reason);
-      setListings((current) => current.map((listing) => listing.vehicle.id === selectedListing.vehicle.id ? { ...listing, status: action === "approve" ? "Approved" : "Rejected", availability: action === "reject" ? "Unavailable" : listing.availability === "Pending" && action === "approve" ? "Active" : listing.availability } : listing));
-      setSelectedListing(null);
-      setNotice(`Listing ${action === "approve" ? "approved and published" : "rejected"}. Decision saved to PostgreSQL.`);
-    } catch (error) { setReviewError(error instanceof Error ? error.message : "Moderation failed."); }
+      const response = await fetch("/api/admin/moderation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ entity: selection.type, id, action, reason }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "The decision could not be saved.");
+      const note = reason.trim() || null;
+      if (selection.type === "listing") {
+        const approved = action === "approve";
+        setListings((current) => current.map((listing) => listing.vehicle.id === id ? { ...listing, status: approved ? "Approved" : "Rejected", moderationReason: note, availability: !approved ? "Unavailable" : listing.availability === "Pending" ? "Active" : listing.availability } : listing));
+        const seller = sellerOf(selection.item);
+        setMessage({ tone: "success", text: approved ? seller && seller.status !== "Approved" ? `Listing approved. It stays hidden until you also approve the seller, ${seller.name}.` : "Listing approved. Buyers can see it now." : "Listing rejected. The seller sees your reason." });
+      } else if (selection.type === "dealer") {
+        setDealers((current) => current.map((dealer) => dealer.id === id ? { ...dealer, status: action === "approve" ? "Approved" : action === "reject" ? "Rejected" : "Pending", verificationStatus: action === "approve" ? "Verified" : action === "reject" ? "Rejected" : "Under Review" } : dealer));
+        setMessage({ tone: "success", text: action === "approve" ? "Seller approved. Their approved listings are now public." : action === "reject" ? "Seller rejected. Their listings are hidden." : "Seller marked as in review." });
+      } else if (selection.type === "user") {
+        setUsers((current) => current.map((user) => user.id === id ? { ...user, status: action === "activate" ? "Active" : "Suspended" } : user));
+        setMessage({ tone: "success", text: action === "activate" ? "User activated." : "User suspended and signed out." });
+      } else {
+        setInquiries((current) => current.map((inquiry) => inquiry.id === id ? { ...inquiry, status: action === "flag" ? "Flagged" : "Resolved" } : inquiry));
+        setMessage({ tone: "success", text: action === "flag" ? "Inquiry flagged." : "Inquiry resolved." });
+      }
+      setSelection(null);
+    } catch (error) { setReviewError(error instanceof Error && !(error instanceof TypeError) ? error.message : "CarMart could not be reached. Try again."); }
     finally { setBusy(""); }
   }
 
-  async function dealerDecision(action: "approve" | "reject" | "review") {
-    if (!selectedDealer) return;
-    if (action === "reject" && reason.trim().length < 5) { setReviewError("Add a rejection reason of at least 5 characters."); return; }
-    setBusy(action);
-    try {
-      await moderate("dealer", selectedDealer.id, action, reason);
-      setDealers((current) => current.map((dealer) => dealer.id === selectedDealer.id ? {
-        ...dealer,
-        status: action === "approve" ? "Approved" : action === "reject" ? "Rejected" : "Pending",
-        verificationStatus: action === "approve" ? "Verified" : action === "reject" ? "Rejected" : "Under Review",
-      } : dealer));
-      setSelectedDealer(null);
-      setNotice(action === "approve" ? "Dealer verified. Decision saved to PostgreSQL." : action === "reject" ? "Dealer rejected. Decision saved to PostgreSQL." : "Dealer marked under review.");
-    } catch (error) { setReviewError(error instanceof Error ? error.message : "Verification failed."); }
-    finally { setBusy(""); }
-  }
-
-  async function userDecision(action: "activate" | "suspend") {
-    if (!selectedUser) return;
-    if (action === "suspend" && reason.trim().length < 5) { setReviewError("Add a suspension reason of at least 5 characters."); return; }
-    setBusy(action);
-    try {
-      await moderate("user", selectedUser.id, action, reason);
-      setUsers((current) => current.map((user) => user.id === selectedUser.id ? { ...user, status: action === "activate" ? "Active" : "Suspended" } : user));
-      setSelectedUser(null);
-      setNotice(`User ${action === "activate" ? "activated" : "suspended"}. Change saved to PostgreSQL.`);
-    } catch (error) { setReviewError(error instanceof Error ? error.message : "User action failed."); }
-    finally { setBusy(""); }
-  }
-
-  async function inquiryDecision(action: "flag" | "resolve") {
-    if (!selectedInquiry) return;
-    if (action === "flag" && reason.trim().length < 5) { setReviewError("Add a flag reason of at least 5 characters."); return; }
-    setBusy(action);
-    try {
-      await moderate("inquiry", selectedInquiry.id, action, reason);
-      setInquiries((current) => current.map((inquiry) => inquiry.id === selectedInquiry.id ? { ...inquiry, status: action === "flag" ? "Flagged" : "Resolved" } : inquiry));
-      setSelectedInquiry(null);
-      setNotice(`Inquiry ${action === "flag" ? "flagged" : "resolved"}. Change saved to PostgreSQL.`);
-    } catch (error) { setReviewError(error instanceof Error ? error.message : "Inquiry action failed."); }
-    finally { setBusy(""); }
-  }
-
-  const stats = [
-    { label: "Total users", value: users.length, note: "Registered accounts", icon: Users, tab: "users" },
-    { label: "Pending listings", value: pendingListings, note: "Ready for review", icon: Clock, tab: "listings" },
-    { label: "Dealer verification", value: pendingDealers, note: "In the queue", icon: ShieldCheck, tab: "dealers" },
-    { label: "Open inquiries", value: openInquiries, note: "Requiring monitoring", icon: MessageSquare, tab: "inquiries" },
-  ];
-
-  function listingCard(listing: ListingRecord) {
-    const name = `${listing.vehicle.brand} ${listing.vehicle.model}`;
-    return <article className="admin-listing-card" key={listing.vehicle.id}><div className="admin-listing-image"><Image src={listing.vehicle.images[0]} alt={name} fill unoptimized={listing.vehicle.images[0].startsWith("/api/")} sizes="(max-width: 768px) 100vw, 320px" /><span className={cn("status-badge", listing.status.toLowerCase())}>{listing.status}</span></div><div className="admin-listing-info"><p className="eyebrow">SUBMITTED {listing.submitted.toUpperCase()}</p><h3>{listing.vehicle.year} {name}</h3><strong>{formatPrice(listing.vehicle.price)}</strong><p>{listing.vehicle.seller.name} · {listing.vehicle.location}</p><div><span>Availability: {listing.availability}</span><span>Lifecycle: {listing.lifecycleStatus}</span><span>{listing.vehicle.images.length} photos</span></div>{listing.moderationReason && <p className="field-error">{listing.moderationReason}</p>}<button type="button" className="button button-primary button-small" onClick={() => openReview(setSelectedListing, listing)}><ShieldCheck size={16} /> Review listing</button></div></article>;
-  }
-
-  function dealerCard(dealer: DealerRecord) {
-    return <article className="admin-dealer-card" key={dealer.id}><div className="admin-dealer-header"><span className="dealer-avatar">{dealer.initials}</span><div><h3>{dealer.name}</h3><p>{dealer.area} · {dealer.phone}</p></div><span className={cn("status-badge", dealer.status.toLowerCase())}>{dealer.verificationStatus}</span></div><div className="admin-document-row"><FileText size={18} /><span><strong>{dealer.document}</strong><small>{dealer.email} · Verification: {dealer.verificationStatus}</small></span></div>{dealer.description && <p className="muted">{dealer.description}</p>}<button type="button" className="button button-outline button-small" onClick={() => openReview(setSelectedDealer, dealer)}>Review verification</button></article>;
-  }
+  const listingRow = (listing: AdminListingRecord) => {
+    const { vehicle } = listing;
+    const title = vehicleTitle(vehicle);
+    return <article className="admin-listing-card" key={vehicle.id}>
+      <span className="row-photo"><Image src={vehicle.images[0]} alt="" fill unoptimized={vehicle.images[0].startsWith("/api/")} sizes="144px" /></span>
+      <div className="row-main"><div className="row-title"><h3>{title}</h3><StatusBadge status={listingState(listing.status, listing.availability)} />{listing.isDemo && demoTag}</div><strong className="price">{formatPrice(vehicle.price, vehicle.priceOnRequest)}</strong><p>{vehicle.seller.name}, {locationLabel(vehicle.location)}. {vehicle.images.length} {vehicle.images.length === 1 ? "photo" : "photos"}, submitted {listing.submitted}.</p>{listing.moderationReason && <p className="field-error">{listing.moderationReason}</p>}</div>
+      <div className="row-actions"><button type="button" className="button button-dark button-small" onClick={() => open({ type: "listing", item: listing })}>Review listing<span className="sr-only">: {title}</span></button><Link href={`/dealer/listings/${vehicle.id}/edit`} className="button button-outline button-small" aria-label={`Edit ${title}`}>Edit</Link></div>
+    </article>;
+  };
+  const dealerRow = (dealer: AdminDealerRecord) => <article className="admin-dealer-card" key={dealer.id}>
+    <div className="row-main"><div className="row-title"><h3>{dealer.name}</h3><StatusBadge status={dealer.status} />{dealer.isDemo && demoTag}</div><p>{dealer.kind}, {dealer.area}. {dealer.phone}, {dealer.email}</p><p>{dealer.kind === "Dealership" ? dealer.dealershipStatus ? `Dealership review: ${dealer.dealershipStatus}` : "No dealership review started, so no verified badge" : "Private sellers do not get a verified badge"}</p></div>
+    <div className="row-actions"><button type="button" className="button button-dark button-small" onClick={() => open({ type: "dealer", item: dealer })}>Review<span className="sr-only"> {dealer.name}</span></button></div>
+  </article>;
+  const item = selection?.item;
+  const note = (label: string) => <label className="field"><span>{label}</span><textarea className="textarea" rows={3} value={reason} onChange={(event) => { setReason(event.target.value); setReviewError(""); }} maxLength={500} /></label>;
+  const footers = {
+    listing: <><button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => decide("reject", "Add a rejection reason of at least 5 characters. The seller sees it.")}>Reject</button><button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => decide("approve")}>{busy === "approve" ? "Saving" : "Approve"}</button></>,
+    dealer: <><button type="button" className="button button-outline" disabled={busy !== ""} onClick={() => decide("review")}>In review</button><button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => decide("reject", "Add a rejection reason of at least 5 characters. The seller sees it.")}>Reject</button><button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => decide("approve")}>Approve</button></>,
+    user: <>{selection?.type === "user" && selection.item.status === "Active" ? <button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => decide("suspend", "Add a suspension reason of at least 5 characters.")}>Suspend</button> : <button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => decide("activate")}>Activate</button>}</>,
+    inquiry: <><button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => decide("flag", "Add a reason of at least 5 characters.")}>Flag</button><button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => decide("resolve")}>Resolve</button></>,
+  };
 
   return (
-    <DashboardShell role="Admin" title="Marketplace oversight." subtitle="Review, verify, and moderate from any screen." notifications={notifications} tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} actions={<><Link href="/admin/dealerships" className="button button-primary button-small"><Building2 size={16} /> Dealership KYB</Link><span className="admin-secure-badge"><ShieldCheck size={16} /> Admin verified</span></>}>
-      {notice && <div className="dashboard-notice" role="status"><CheckCircle2 size={18} /><span>{notice}</span><button type="button" onClick={() => setNotice("")}>Dismiss</button></div>}
-      {activeTab === "overview" && <><section className="dashboard-stats" aria-label="Admin summary">{stats.map(({ label, value, note, icon: Icon, tab }) => <button type="button" className="dashboard-stat-card" key={label} onClick={() => setActiveTab(tab)}><span><Icon size={20} /></span><div><p>{label}</p><strong>{value}</strong><small>{note}</small></div><BarChart3 size={16} /></button>)}</section><div className="admin-authorization-note"><ShieldCheck size={22} /><div><strong>Server-enforced administrator access</strong><p>Every moderation route verifies the signed admin role. Role-checked decisions are stored in PostgreSQL with an audit log.</p></div></div><section className="dash-card admin-queue-section"><div className="dash-section-heading"><div><p className="eyebrow">MODERATION QUEUE</p><h2>Listings awaiting review</h2></div><button type="button" onClick={() => setActiveTab("listings")}>View queue</button></div><div className="admin-queue-list">{listings.filter((listing) => listing.status === "Pending").slice(0, 2).map((listing) => <div key={listing.vehicle.id}><div className="mini-vehicle-image"><Image src={listing.vehicle.images[0]} alt="" fill unoptimized={listing.vehicle.images[0].startsWith("/api/")} sizes="72px" /></div><div><strong>{listing.vehicle.brand} {listing.vehicle.model}</strong><span>{listing.vehicle.seller.name} · {listing.submitted}</span></div><button type="button" className="button button-outline button-small" onClick={() => openReview(setSelectedListing, listing)}>Review</button></div>)}</div></section><section className="dash-card admin-queue-section"><div className="dash-section-heading"><div><p className="eyebrow">TRUST & SAFETY</p><h2>Dealer verification queue</h2></div><button type="button" onClick={() => setActiveTab("dealers")}>View queue</button></div><div className="admin-queue-list">{dealers.filter((dealer) => dealer.status === "Pending").slice(0, 2).map((dealer) => <div key={dealer.id}><span className="dealer-avatar">{dealer.initials}</span><div><strong>{dealer.name}</strong><span>{dealer.document}</span></div><button type="button" className="button button-outline button-small" onClick={() => openReview(setSelectedDealer, dealer)}>Review</button></div>)}</div></section></>}
-      {activeTab === "listings" && <section><div className="dashboard-section-title"><div><p className="eyebrow">VEHICLE MODERATION</p><h2>Listing approvals</h2><p>Review vehicle information and listing details before deciding.</p></div><label className="dashboard-filter-select"><span className="sr-only">Filter listings</span><select value={listingFilter} onChange={(event) => setListingFilter(event.target.value)}><option>Pending</option><option>Approved</option><option>Rejected</option><option>All</option></select></label></div><div className="admin-listing-grid">{filteredListings.map(listingCard)}</div>{filteredListings.length === 0 && <div className="dashboard-empty"><CheckCircle2 size={28} /><h3>Queue clear</h3><p>No listings match this status.</p></div>}</section>}
-      {activeTab === "dealers" && <section><div className="dashboard-section-title"><div><p className="eyebrow">TRUSTED SELLERS</p><h2>Dealer verification</h2><p>Review business information and uploaded verification documents.</p></div></div><div className="admin-dealer-grid">{dealers.map(dealerCard)}</div></section>}
-      {activeTab === "users" && <section><div className="dashboard-section-title"><div><p className="eyebrow">ACCOUNT MANAGEMENT</p><h2>Users</h2><p>Role and status records are loaded from PostgreSQL.</p></div></div><div className="dashboard-toolbar"><label><Search size={18} /><span className="sr-only">Search users</span><input type="search" placeholder="Search name, email, or role…" value={userQuery} onChange={(event) => setUserQuery(event.target.value)} /></label></div><div className="admin-user-list">{filteredUsers.map((user) => <article className="admin-user-card" key={user.id}><span className="buyer-avatar">{user.name.replace("Demo ", "").slice(0, 2)}</span><div><h3>{user.name}</h3><p>{user.email}</p><span>{user.role} · Joined {user.joined}</span></div><span className={cn("status-badge", user.status.toLowerCase())}>{user.status}</span><button type="button" className="button button-outline button-small" onClick={() => openReview(setSelectedUser, user)}>Manage</button></article>)}</div></section>}
-      {activeTab === "inquiries" && <section><div className="dashboard-section-title"><div><p className="eyebrow">TRUST & SAFETY</p><h2>Inquiry monitoring</h2><p>Monitor illustrative conversations for marketplace safety.</p></div><span className="status-badge new">{openInquiries} open</span></div><div className="dashboard-inquiry-list">{inquiries.map((inquiry) => <article className="dashboard-inquiry-card" key={inquiry.id}><div className="inquiry-card-header"><span className="buyer-avatar">{inquiry.buyer.replace("Demo Buyer ", "")}</span><div><h3>{inquiry.buyer}</h3><p>{inquiry.vehicle}</p></div><span className={cn("status-badge", inquiry.status.toLowerCase())}>{inquiry.status}</span></div><p className="inquiry-message">{inquiry.message}</p><div className="inquiry-card-actions"><span>{inquiry.id} · {inquiry.contact}</span><button type="button" className="button button-outline button-small" onClick={() => openReview(setSelectedInquiry, inquiry)}>Moderate</button></div></article>)}</div></section>}
+    <DashboardShell label="Admin" title="Marketplace admin" subtitle="Decisions are recorded with your name and the time." tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} message={message} onDismiss={dismiss} actions={<Link href="/admin/dealerships" className="button button-primary button-small">Dealership reviews</Link>}>
+      {activeTab === "overview" && <>
+        <section className="dashboard-stats" aria-label="Waiting for review">
+          <button type="button" onClick={() => { setListingFilter("Pending"); setActiveTab("listings"); }}><strong>{pendingListings.length}</strong><span>Listings to review</span></button>
+          <button type="button" onClick={() => { setDealerFilter("Pending"); setActiveTab("dealers"); }}><strong>{pendingDealers.length}</strong><span>Sellers to review</span></button>
+          <button type="button" onClick={() => setActiveTab("inquiries")}><strong>{openInquiries.length}</strong><span>Open inquiries</span></button>
+          <button type="button" onClick={() => setActiveTab("users")}><strong>{users.length}</strong><span>Accounts</span></button>
+        </section>
+        <section><div className="dashboard-section-title"><h2>Listings to review</h2></div>{pendingListings.length ? <div className="row-list">{pendingListings.slice(0, 5).map(listingRow)}</div> : <p className="muted">Nothing is waiting.</p>}</section>
+        <section><div className="dashboard-section-title"><h2>Sellers to review</h2></div>{pendingDealers.length ? <div className="row-list">{pendingDealers.slice(0, 5).map(dealerRow)}</div> : <p className="muted">Nothing is waiting.</p>}</section>
+      </>}
+      {activeTab === "listings" && <section><div className="dashboard-section-title"><h2>Listings</h2></div><div className="dashboard-toolbar"><label className="field"><span className="sr-only">Search listings</span><input className="input" type="search" placeholder="Car or seller" value={listingQuery} onChange={(event) => setListingQuery(event.target.value)} /></label><label className="field"><span className="sr-only">Filter listings</span><select className="select" value={listingFilter} onChange={(event) => setListingFilter(event.target.value)}><option value="Pending">To review</option><option>Approved</option><option>Rejected</option><option>All</option></select></label></div>{shownListings.length ? <div className="row-list">{shownListings.map(listingRow)}</div> : <EmptyState title="No listings here">Nothing matches this filter.</EmptyState>}</section>}
+      {activeTab === "dealers" && <section><div className="dashboard-section-title"><h2>Sellers</h2></div><p className="muted dashboard-lead">Approving a seller lets their approved listings go public. It does not give a verified badge. The badge comes only from an approved <Link href="/admin/dealerships">dealership review</Link>.</p><div className="dashboard-toolbar"><label className="field"><span className="sr-only">Filter sellers</span><select className="select" value={dealerFilter} onChange={(event) => setDealerFilter(event.target.value)}><option value="Pending">To review</option><option>Approved</option><option>Rejected</option><option>All</option></select></label></div>{shownDealers.length ? <div className="row-list">{shownDealers.map(dealerRow)}</div> : <EmptyState title="No sellers here">Nothing matches this filter.</EmptyState>}</section>}
+      {activeTab === "users" && <section><div className="dashboard-section-title"><h2>Users</h2></div><div className="dashboard-toolbar"><label className="field"><span className="sr-only">Search users</span><input className="input" type="search" placeholder="Name, email, or role" value={userQuery} onChange={(event) => setUserQuery(event.target.value)} /></label></div><div className="row-list">{shownUsers.map((user) => <article className="admin-user-card" key={user.id}><div className="row-main"><div className="row-title"><h3>{user.name}</h3><StatusBadge status={user.status} /></div><p>{user.email}</p><p>{user.role}, joined {user.joined}</p></div><div className="row-actions"><button type="button" className="button button-outline button-small" onClick={() => open({ type: "user", item: user })}>Manage<span className="sr-only"> {user.name}</span></button></div></article>)}</div></section>}
+      {activeTab === "inquiries" && <section><div className="dashboard-section-title"><h2>Inquiries</h2></div>{inquiries.length ? <div className="row-list">{inquiries.map((inquiry) => <article className="dashboard-inquiry-card" key={inquiry.id}><div className="row-title"><h3>{inquiry.buyer}</h3><StatusBadge status={inquiry.status} /></div><p className="muted">{inquiry.vehicle}. {inquiry.contact}</p><p className="inquiry-message">{inquiry.message}</p><div className="button-row"><button type="button" className="button button-outline button-small" onClick={() => open({ type: "inquiry", item: inquiry })}>Moderate</button></div></article>)}</div> : <EmptyState title="No inquiries yet">Messages buyers send to sellers appear here.</EmptyState>}</section>}
 
-      <MobileSheet open={Boolean(selectedListing)} onClose={() => setSelectedListing(null)} title="Review listing" eyebrow="VEHICLE MODERATION" className="admin-review-sheet" footer={<><button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => listingDecision("reject")}><XCircle size={17} />{busy === "reject" ? "Rejecting…" : "Reject"}</button><button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => listingDecision("approve")}><CheckCircle2 size={17} />{busy === "approve" ? "Approving…" : "Approve"}</button></>}><>{selectedListing && <div className="admin-review-content"><div className="admin-review-vehicle"><Image src={selectedListing.vehicle.images[0]} alt={selectedListing.vehicle.model} fill unoptimized={selectedListing.vehicle.images[0].startsWith("/api/")} sizes="700px" /></div><div className="admin-review-title"><div><h3>{selectedListing.vehicle.year} {selectedListing.vehicle.brand} {selectedListing.vehicle.model}</h3><p>{selectedListing.vehicle.location}</p></div><strong>{formatPrice(selectedListing.vehicle.price)}</strong></div><div className="admin-review-seller"><ShieldCheck size={19} /><span><strong>{selectedListing.vehicle.seller.name}</strong><small>{selectedListing.vehicle.seller.kind} · Seller verification</small></span></div><p className="admin-review-description">{selectedListing.vehicle.description}</p><dl className="technical-list">{[["Mileage", `${selectedListing.vehicle.mileage.toLocaleString()} km`], ["Engine", selectedListing.vehicle.engine], ["Transmission", selectedListing.vehicle.transmission], ["Condition", selectedListing.vehicle.condition]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><div className="document-tabs" role="tablist" aria-label="Listing documents"><button type="button" role="tab" aria-selected={documentType === "registration"} className={cn(documentType === "registration" && "active")} onClick={() => setDocumentType("registration")}>Registration</button><button type="button" role="tab" aria-selected={documentType === "identity"} className={cn(documentType === "identity" && "active")} onClick={() => setDocumentType("identity")}>Seller identity</button></div><div className="document-preview"><FileText size={30} /><p className="eyebrow">DEMO DOCUMENT · NO SENSITIVE DATA</p><h3>{documentType === "registration" ? "Vehicle registration certificate" : "Seller identity record"}</h3><dl><div><dt>Document status</dt><dd>Illustrative preview</dd></div><div><dt>Verification</dt><dd>Not a real credential</dd></div><div><dt>Storage</dt><dd>Not uploaded or cached</dd></div></dl></div><p className="filter-privacy-note">Production document review requires authorized secure storage. Never place dealer documents in public caches.</p><label className="field"><span>Moderation note (required to reject)</span><textarea className="textarea" value={reason} onChange={(event) => { setReason(event.target.value); setReviewError(""); }} placeholder="Add context for the seller or moderation log…" maxLength={500} /></label>{reviewError && <p className="field-error" role="alert">{reviewError}</p>}</div>}</></MobileSheet>
-      <MobileSheet open={Boolean(selectedDealer)} onClose={() => setSelectedDealer(null)} title="Verify dealer" eyebrow="DEALER VERIFICATION" footer={<><button type="button" className="button button-outline" disabled={busy !== ""} onClick={() => dealerDecision("review")}>{busy === "review" ? "Updating…" : "Mark under review"}</button><button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => dealerDecision("reject")}>Reject</button><button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => dealerDecision("approve")}>Approve dealer</button></>}><>{selectedDealer && <div className="admin-review-content"><div className="admin-review-seller"><span className="dealer-avatar">{selectedDealer.initials}</span><span><strong>{selectedDealer.name}</strong><small>{selectedDealer.area} · {selectedDealer.phone} · {selectedDealer.email}</small></span></div><div className="document-preview"><FileText size={30} /><p className="eyebrow">VERIFICATION DOCUMENT</p><h3>{selectedDealer.document}</h3>{selectedDealer.documentName ? <a className="text-link" href={`/api/dealer/document?sellerId=${encodeURIComponent(selectedDealer.id)}`} target="_blank" rel="noreferrer">Open uploaded document</a> : <p>No document has been uploaded by this dealer yet. Review the business profile before approving.</p>}{selectedDealer.description && <p>{selectedDealer.description}</p>}</div><label className="field"><span>Verification note (required to reject)</span><textarea className="textarea" value={reason} onChange={(event) => { setReason(event.target.value); setReviewError(""); }} maxLength={500} /></label>{reviewError && <p className="field-error" role="alert">{reviewError}</p>}</div>}</></MobileSheet>
-      <MobileSheet open={Boolean(selectedUser)} onClose={() => setSelectedUser(null)} title="Manage user" eyebrow="USER ADMINISTRATION" footer={<><button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => userDecision("suspend")}>Suspend</button><button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => userDecision("activate")}>Activate</button></>}><>{selectedUser && <div className="admin-review-content"><dl className="technical-list"><div><dt>Name</dt><dd>{selectedUser.name}</dd></div><div><dt>Email</dt><dd>{selectedUser.email}</dd></div><div><dt>Role</dt><dd>{selectedUser.role}</dd></div><div><dt>Status</dt><dd>{selectedUser.status}</dd></div></dl><label className="field"><span>Action reason (required to suspend)</span><textarea className="textarea" value={reason} onChange={(event) => { setReason(event.target.value); setReviewError(""); }} maxLength={500} /></label>{reviewError && <p className="field-error" role="alert">{reviewError}</p>}</div>}</></MobileSheet>
-      <MobileSheet open={Boolean(selectedInquiry)} onClose={() => setSelectedInquiry(null)} title="Moderate inquiry" eyebrow="INQUIRY MONITORING" footer={<><button type="button" className="button button-reject" disabled={busy !== ""} onClick={() => inquiryDecision("flag")}>Flag</button><button type="button" className="button button-primary" disabled={busy !== ""} onClick={() => inquiryDecision("resolve")}>Resolve</button></>}><>{selectedInquiry && <div className="admin-review-content"><div className="inquiry-message">{selectedInquiry.message}</div><p className="muted">{selectedInquiry.buyer} · {selectedInquiry.vehicle}</p><label className="field"><span>Moderation note (required to flag)</span><textarea className="textarea" value={reason} onChange={(event) => { setReason(event.target.value); setReviewError(""); }} maxLength={500} /></label>{reviewError && <p className="field-error" role="alert">{reviewError}</p>}</div>}</></MobileSheet>
+      <MobileSheet open={Boolean(selection)} onClose={() => setSelection(null)} title={selection?.type === "listing" ? "Review listing" : selection?.type === "dealer" ? "Review seller" : selection?.type === "user" ? "Manage user" : "Moderate inquiry"} footer={selection ? footers[selection.type] : undefined}>
+        {item && selection && <div className="admin-review-content">
+          {selection.type === "listing" && <>
+            <div className="review-photos" tabIndex={0} role="region" aria-label="Photos">{selection.item.vehicle.images.map((image, index) => (
+              // eslint-disable-next-line @next/next/no-img-element -- private review photos are not optimized
+              <img key={image} src={image} alt={`Photo ${index + 1}`} loading="lazy" />))}</div>
+            <div><h3>{vehicleTitle(selection.item.vehicle)}</h3><strong className="price">{formatPrice(selection.item.vehicle.price, selection.item.vehicle.priceOnRequest)}</strong></div>
+            {sellerOf(selection.item) && sellerOf(selection.item)!.status !== "Approved" && <p className="notice warning">The seller, {selection.item.vehicle.seller.name}, is not approved yet. Approve them under Sellers too, or this listing stays hidden.</p>}
+            <SpecificationList items={[["Seller", `${selection.item.vehicle.seller.name} (${selection.item.vehicle.seller.kind.toLowerCase()})`], ["Location", locationLabel(selection.item.vehicle.location)], ["Condition", selection.item.vehicle.condition], ["Mileage", mileageLabel(selection.item.vehicle)], ["Engine", selection.item.vehicle.engine], ["Transmission", selection.item.vehicle.transmission], ["Fuel", selection.item.vehicle.fuel], ["Drivetrain", selection.item.vehicle.drivetrain], ["Color", selection.item.vehicle.color], ["Import and duty", selection.item.vehicle.importStatus], ["Registration", selection.item.vehicle.registrationStatus]]} />
+            <p className="detail-description">{selection.item.vehicle.description}</p>
+            {statedFeatures(selection.item.vehicle).length > 0 && <p className="muted">{statedFeatures(selection.item.vehicle).join(", ")}</p>}
+            {note("Moderation note (required to reject)")}
+          </>}
+          {selection.type === "dealer" && <>
+            <SpecificationList items={[["Name", selection.item.name], ["Type", selection.item.kind], ["Area", selection.item.area], ["Phone", selection.item.phone], ["Email", selection.item.email], ["Dealership review", selection.item.dealershipStatus]]} />
+            {selection.item.description && <p className="detail-description">{selection.item.description}</p>}
+            {selection.item.documentName ? <a className="text-link" href={`/api/dealer/document?sellerId=${encodeURIComponent(selection.item.id)}`} target="_blank" rel="noreferrer">Open {selection.item.documentName}</a> : <p className="muted">No document uploaded.</p>}
+            {note("Note (required to reject)")}
+          </>}
+          {selection.type === "user" && <><SpecificationList items={[["Name", selection.item.name], ["Email", selection.item.email], ["Role", selection.item.role], ["Status", selection.item.status]]} />{note("Reason (required to suspend)")}</>}
+          {selection.type === "inquiry" && <><p className="inquiry-message">{selection.item.message}</p><p className="muted">{selection.item.buyer} about {selection.item.vehicle}</p>{note("Note (required to flag)")}</>}
+          {reviewError && <p className="field-error" role="alert">{reviewError}</p>}
+        </div>}
+      </MobileSheet>
     </DashboardShell>
   );
 }

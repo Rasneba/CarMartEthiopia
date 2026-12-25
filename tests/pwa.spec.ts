@@ -20,10 +20,10 @@ test("production service worker serves safe public offline content and bypasses 
 
   await context.setOffline(true);
   await page.goto(baseURL, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: /Find a car that/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Cars for sale\s*in Ethiopia/ })).toBeVisible();
   await page.goto(`${baseURL}/cars?brand=Toyota`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: /You're off the road/ })).toBeVisible();
-  await expect(page.getByText(/Private account, dealer, admin, and draft information/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /You are offline/ })).toBeVisible();
+  await expect(page.getByText(/Account, dealership, and draft pages are never kept/)).toBeVisible();
   await context.setOffline(false);
 
   const auth = await context.request.post(`${baseURL}/api/auth/register`, {
@@ -31,7 +31,7 @@ test("production service worker serves safe public offline content and bypasses 
   });
   expect(auth.status()).toBe(201);
   await page.goto(`${baseURL}/account`, { waitUntil: "networkidle" });
-  await expect(page.getByText(/Server verified/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "PWA Buyer" })).toBeVisible();
   const cachedUrls = await page.evaluate(async () => {
     const names = await caches.keys();
     const entries = await Promise.all(names.map(async (name) => (await (await caches.open(name)).keys()).map((request) => request.url)));

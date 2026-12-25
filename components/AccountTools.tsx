@@ -11,5 +11,5 @@ export function SignOutButton() {
     if (!response.ok) { setLoading(false); return; }
     window.location.assign("/");
   }
-  return <button type="button" className="button button-outline" onClick={signOut} disabled={loading}><LogOut size={17} />{loading ? "Signing out." : "Sign out"}</button>;
+  return <button type="button" className="button button-outline" onClick={signOut} disabled={loading}><LogOut size={17} aria-hidden="true" />{loading ? "Signing out" : "Sign out"}</button>;
 }

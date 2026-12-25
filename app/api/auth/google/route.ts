@@ -1,30 +1,28 @@
 import { NextResponse } from "next/server";
-import { apiError, noStore } from "@/lib/api";
 import { consumeRateLimit } from "@/lib/rateLimit";
-import { googleOAuthConfigured, generateCodeVerifier, generateCodeChallenge, generateState, googleAuthorizationUrl } from "@/lib/oauth";
+import { googleOAuthConfigured, generateCodeVerifier, generateCodeChallenge, generateState, googleAuthorizationUrl, oauthSiteUrl } from "@/lib/oauth";
 import { setOAuthStateCookie } from "@/lib/oauth-server";
+import { safeLocalPath } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// This route is reached by a full page navigation, so every failure returns to
+// the sign-in page with a readable message instead of a JSON response.
 export async function GET(request: Request) {
+  const siteUrl = oauthSiteUrl(request);
+  const next = safeLocalPath(new URL(request.url).searchParams.get("next"));
+  const fail = (code: string) => NextResponse.redirect(`${siteUrl}/login?error=${code}${next ? `&next=${encodeURIComponent(next)}` : ""}`);
   try {
-    if (!googleOAuthConfigured()) {
-      return NextResponse.json({ error: "Google sign-in is not configured on this marketplace." }, { status: 501, headers: noStore });
-    }
-    const limit = await consumeRateLimit(request, "auth:google", 10, 3600);
-    if (!limit.allowed) {
-      return NextResponse.json({ error: "Too many Google sign-in attempts. Please try again later." }, { status: 429, headers: { ...noStore, "Retry-After": String(limit.retryAfter) } });
-    }
-    const url = new URL(request.url);
-    const next = url.searchParams.get("next");
+    if (!googleOAuthConfigured()) return fail("google_not_configured");
+    const limit = await consumeRateLimit(request, "auth:google", 30, 3600);
+    if (!limit.allowed) return fail("google_rate_limited");
     const state = generateState();
     const codeVerifier = generateCodeVerifier();
-    const codeChallenge = generateCodeChallenge(codeVerifier);
-    await setOAuthStateCookie(state, codeVerifier, next);
-    const authorizationUrl = googleAuthorizationUrl(state, codeChallenge, next);
-    return NextResponse.redirect(authorizationUrl);
+    await setOAuthStateCookie(state, codeVerifier, next || null);
+    return NextResponse.redirect(googleAuthorizationUrl(siteUrl, state, generateCodeChallenge(codeVerifier)));
   } catch (error) {
-    return apiError(error, "Google sign-in could not be started.");
+    console.error("Google sign-in could not start:", error instanceof Error ? error.message : "unknown error");
+    return fail("google_failed");
   }
 }

@@ -121,7 +121,7 @@ export function FavoritesProvider({ children, initialUser = null }: { children: 
 
   const value = useMemo(() => ({
     favorites, ready, synced,
-    storageLabel: synced ? "Synced to your account" : userKey ? "Saved on this device · account sync unavailable" : "Stored on this device",
+    storageLabel: synced ? "Synced to your account" : userKey ? "Saved on this device only. Your account could not be reached." : "Saved on this device",
     toggleFavorite, clearFavorites, isFavorite: (id: string) => favorites.includes(id),
   }), [favorites, ready, synced, userKey, toggleFavorite, clearFavorites]);
 

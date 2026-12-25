@@ -1,109 +1,94 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Building2, Download, Heart, LayoutDashboard, Menu, Search, ShieldCheck, X } from "lucide-react";
-import { Logo } from "./Logo";
-import { useFavorites } from "./FavoritesProvider";
+import { CircleUserRound, Heart, Menu, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useFavorites } from "./FavoritesProvider";
+import { Logo } from "./Logo";
 
-const menuLinks = [
-  { href: "/", label: "Home", detail: "Editorial overview" },
-  { href: "/cars", label: "Inventory", detail: "Browse available vehicles" },
-  { href: "/sell", label: "Sell a vehicle", detail: "Create a listing" },
-  { href: "/favorites", label: "Saved", detail: "Your shortlist" },
-  { href: "/account", label: "Account", detail: "Sign in or manage access" },
+export type HeaderUser = { role: string; accountType: string } | null;
+
+const mainLinks = [
+  { href: "/cars", label: "Browse cars", match: ["/cars", "/search"] },
+  { href: "/dealerships", label: "Dealerships", match: ["/dealerships"] },
+  { href: "/sell", label: "Sell a car", match: ["/sell"] },
 ];
 
-export function Header() {
+function workspaceLinks(user: HeaderUser) {
+  if (user?.role === "admin") return [{ href: "/admin", label: "Marketplace admin" }, { href: "/admin/dealerships", label: "Dealership reviews" }];
+  if (user?.role === "dealer") return [{ href: "/dealer", label: "Inventory and inquiries" }, { href: "/dealership", label: "Dealership verification" }];
+  if (user?.accountType === "individual_seller") return [{ href: "/dealer", label: "My listings and inquiries" }];
+  return [];
+}
+
+export function Header({ user = null }: { user?: HeaderUser }) {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const { favorites, ready } = useFavorites();
   const menuButton = useRef<HTMLButtonElement>(null);
   const menuPanel = useRef<HTMLDivElement>(null);
-  const pathname = usePathname();
-  const { favorites, ready } = useFavorites();
+  const savedCount = ready ? favorites.length : 0;
+  const isActive = (match: string[]) => match.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 
-  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => { setOpen(false); }, [pathname]);
+
   useEffect(() => {
     if (!open) return;
     const previous = document.body.style.overflow;
+    const trigger = menuButton.current;
     document.body.style.overflow = "hidden";
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
-      if (event.key === "Tab" && menuPanel.current) {
-        const focusable = [...menuPanel.current.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex='0']")].filter((element) => element.offsetParent !== null);
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-      }
+      if (event.key !== "Tab" || !menuPanel.current) return;
+      const focusable = [...menuPanel.current.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")].filter((element) => element.offsetParent !== null);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
-      menuButton.current?.focus();
+      trigger?.focus();
     };
   }, [open]);
 
   return (
     <>
-      <div className="desktop-announcement">
-        <div className="container announcement-inner">
-          <span>CarMart Ethiopia</span>
-          <span><ShieldCheck size={14} aria-hidden="true" /> Verified sellers <i /> Clear ETB pricing <i /> Addis Ababa</span>
-        </div>
-      </div>
-      <header className="mobile-header">
-        <Logo compact />
-        <div className="mobile-header-actions">
-          <Link href="/search" className="icon-button" aria-label="Search vehicles"><Search size={21} /></Link>
-          <Link href="/favorites" className="icon-button header-favorite" aria-label={`Saved vehicles${ready && favorites.length ? `, ${favorites.length} saved` : ""}`}>
-            <Heart size={21} />{ready && favorites.length > 0 && <span className="header-count">{favorites.length}</span>}
-          </Link>
-          <button ref={menuButton} type="button" className="icon-button" aria-label="Open navigation menu" aria-expanded={open} aria-controls="mobile-menu" onClick={() => setOpen(true)}><Menu size={23} /></button>
-        </div>
-      </header>
-      <header className="desktop-header">
-        <div className="container desktop-header-inner">
+      <header className="site-header">
+        <div className="container site-header-inner">
           <Logo />
-          <nav className="desktop-nav" aria-label="Desktop primary navigation">
-            <Link href="/cars" className={pathname.startsWith("/cars") || pathname.startsWith("/search") ? "active" : ""}>Inventory</Link>
-            <Link href="/#brands">Brands</Link>
-            <Link href="/#dealerships">Dealers</Link>
-            <Link href="/sell" className={pathname.startsWith("/sell") ? "active" : ""}>Sell</Link>
+          <nav className="desktop-nav" aria-label="Main">
+            {mainLinks.map((link) => <Link key={link.href} href={link.href} className={isActive(link.match) ? "active" : undefined} aria-current={isActive(link.match) ? "page" : undefined}>{link.label}</Link>)}
           </nav>
-          <div className="desktop-actions">
-            <Link href="/search" className="icon-button" aria-label="Search vehicles"><Search size={20} /></Link>
-            <Link href="/favorites" className="icon-button" aria-label="Saved vehicles"><Heart size={20} />{ready && favorites.length > 0 && <span className="header-count">{favorites.length}</span>}</Link>
-            <span className="action-divider" />
-            <Link href="/account" className="button button-outline button-small">Account <ArrowUpRight size={16} /></Link>
+          <div className="header-actions">
+            <Link href="/search" className="icon-button" aria-label="Search cars"><Search size={21} aria-hidden="true" /></Link>
+            <Link href="/favorites" className="icon-button" aria-label={savedCount ? `Saved cars, ${savedCount} saved` : "Saved cars"}>
+              <Heart size={21} aria-hidden="true" />{savedCount > 0 && <span className="header-count" aria-hidden="true">{savedCount}</span>}
+            </Link>
+            <Link href={user ? "/account" : "/login"} className="header-account"><CircleUserRound size={20} aria-hidden="true" />{user ? "Account" : "Sign in"}</Link>
+            <Link href="/sell" className="button button-primary button-small">List your car</Link>
+            <button ref={menuButton} type="button" className="icon-button menu-button" aria-label="Open navigation menu" aria-expanded={open} aria-controls="mobile-menu" onClick={() => setOpen(true)}><Menu size={23} aria-hidden="true" /></button>
           </div>
         </div>
       </header>
       {open && (
         <div className="menu-layer" id="mobile-menu">
-          <button className="menu-backdrop" aria-label="Close navigation menu" onClick={() => setOpen(false)} />
+          <button type="button" className="menu-backdrop" aria-label="Close navigation menu" tabIndex={-1} onClick={() => setOpen(false)} />
           <div ref={menuPanel} className="menu-panel" role="dialog" aria-modal="true" aria-label="Navigation menu">
-            <div className="menu-panel-header"><Logo compact /><button className="icon-button" onClick={() => setOpen(false)} aria-label="Close navigation menu" autoFocus><X size={23} /></button></div>
-            <nav className="menu-links" aria-label="Mobile menu">
-              {menuLinks.map((link, index) => (
-                <Link href={link.href} key={link.href} className={cn("menu-link", (link.href === "/" ? pathname === "/" : pathname.startsWith(link.href)) && "active")}>
-                  <span className="menu-index">0{index + 1}</span>
-                  <span><strong>{link.label}</strong><small>{link.detail}</small></span>
-                  <ArrowUpRight size={19} />
-                </Link>
-              ))}
+            <div className="menu-panel-header"><Logo /><button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label="Close navigation menu" autoFocus><X size={23} aria-hidden="true" /></button></div>
+            <nav aria-label="Menu">
+              {mainLinks.map((link) => <Link key={link.href} href={link.href} className={cn("menu-link", isActive(link.match) && "active")}>{link.label}</Link>)}
+              <Link href="/favorites" className={cn("menu-link", pathname === "/favorites" && "active")}>Saved cars{savedCount > 0 && <small>{savedCount}</small>}</Link>
+              <Link href={user ? "/account" : "/login"} className={cn("menu-link", (pathname === "/account" || pathname === "/login") && "active")}>{user ? "Account" : "Sign in or register"}</Link>
             </nav>
             <div className="menu-workspace">
-              <p className="eyebrow">WORKSPACES</p>
-              <Link href="/dealer"><LayoutDashboard size={18} /> Dealer dashboard <ArrowUpRight size={16} /></Link>
-              <Link href="/dealership"><Building2 size={18} /> Dealership verification <ArrowUpRight size={16} /></Link>
-              <Link href="/admin"><ShieldCheck size={18} /> Admin dashboard <ArrowUpRight size={16} /></Link>
-              <Link href="/admin/dealerships"><Building2 size={18} /> Dealership KYB review <ArrowUpRight size={16} /></Link>
-              <Link href="/account#install"><Download size={18} /> Install mobile app <ArrowUpRight size={16} /></Link>
+              {workspaceLinks(user).map((link) => <Link key={link.href} href={link.href}>{link.label}</Link>)}
+              <Link href="/account#install">Install the app</Link>
             </div>
-            <div className="menu-trust"><ShieldCheck size={19} /><p><strong>Buy with confidence</strong><br />Verified sellers and clear listing details.</p></div>
           </div>
         </div>
       )}

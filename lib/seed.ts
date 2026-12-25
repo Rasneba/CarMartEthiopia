@@ -11,6 +11,10 @@ const users = [
   { id: "user-104", email: "dealer.d@example.com", name: "Demo Dealer D", role: "dealer", status: "Active" },
 ];
 
+// The only seeded seller that is a real business. Every other seeded record is
+// a fixture and is stored with is_demo=true so it never reaches public pages.
+const marketplaceSellerId = "seller-carmart-ethiopia";
+
 type SeedSeller = { id: string; userId: string | null; name: string; area: string; initials: string; rating: number; status: string; phone?: string; whatsapp?: string; email?: string };
 const sellers: SeedSeller[] = [
   { id: "seller-bole", userId: "demo-dealer", name: "Bole Motors", area: "Bole · Addis Ababa", initials: "BM", rating: 4.9, status: "Approved" },
@@ -53,9 +57,9 @@ async function insertUser(executor: QueryExecutor, user: typeof users[number]) {
 async function insertSeller(executor: QueryExecutor, seller: SeedSeller) {
   const verification = seller.status === "Approved" ? "Verified" : seller.status === "Rejected" ? "Rejected" : "Pending";
   await executor.query(
-    `INSERT INTO ${table("sellers")} (id,user_id,name,kind,verified,response_time,member_since,phone,whatsapp,email,area,rating,initials,status,verification_status)
-     VALUES ($1,$2,$3,'Dealership',$4,'Usually responds within 1 hour','2022',$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (id) DO NOTHING`,
-    [seller.id, seller.userId, seller.name, seller.status === "Approved", seller.phone || "+251911000000", seller.whatsapp || "251911000000", seller.email || `${seller.id}@example.com`, seller.area, seller.rating, seller.initials, seller.status, verification],
+    `INSERT INTO ${table("sellers")} (id,user_id,name,kind,verified,response_time,member_since,phone,whatsapp,email,area,rating,initials,status,verification_status,is_demo)
+     VALUES ($1,$2,$3,'Dealership',$4,'Usually responds within 1 hour','2022',$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (id) DO NOTHING`,
+    [seller.id, seller.userId, seller.name, seller.status === "Approved", seller.phone || "+251911000000", seller.whatsapp || "251911000000", seller.email || `${seller.id}@example.com`, seller.area, seller.rating, seller.initials, seller.status, verification, seller.id !== marketplaceSellerId],
   );
 }
 
@@ -63,9 +67,9 @@ async function insertListing(executor: QueryExecutor, seed: SeedListing) {
   const { vehicle } = seed;
   const lifecycle = seed.moderationStatus === "Rejected" ? "Rejected" : seed.status === "Active" && seed.moderationStatus === "Approved" ? "Published" : seed.status === "Sold" ? "Sold" : seed.status === "Pending" || seed.moderationStatus === "Pending" ? "Pending Review" : "Archived";
   await executor.query(
-    `INSERT INTO ${table("listings")} (id,seller_id,brand,model,year,price,mileage,location,condition,type,transmission,fuel,drivetrain,engine,color,seats,description,features,status,moderation_status,lifecycle_status,featured,views,created_at,updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,$21,$22,$23,$24,$24) ON CONFLICT (id) DO NOTHING`,
-    [seed.id, seed.sellerId, vehicle.brand, vehicle.model, vehicle.year, vehicle.price, vehicle.mileage, vehicle.location, vehicle.condition, vehicle.type, vehicle.transmission, vehicle.fuel, vehicle.drivetrain, vehicle.engine, vehicle.color, vehicle.seats, vehicle.description, JSON.stringify(vehicle.features), seed.status, seed.moderationStatus, lifecycle, Boolean(vehicle.featured), vehicle.views, new Date(`${vehicle.createdAt}T12:00:00.000Z`)],
+    `INSERT INTO ${table("listings")} (id,seller_id,brand,model,year,price,mileage,location,condition,type,transmission,fuel,drivetrain,engine,color,seats,description,features,status,moderation_status,lifecycle_status,featured,views,created_at,updated_at,is_demo,contact_public)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,$21,$22,$23,$24,$24,$25,$26) ON CONFLICT (id) DO NOTHING`,
+    [seed.id, seed.sellerId, vehicle.brand, vehicle.model, vehicle.year, vehicle.price, vehicle.mileage, vehicle.location, vehicle.condition, vehicle.type, vehicle.transmission, vehicle.fuel, vehicle.drivetrain, vehicle.engine, vehicle.color, vehicle.seats, vehicle.description, JSON.stringify(vehicle.features), seed.status, seed.moderationStatus, lifecycle, Boolean(vehicle.featured), vehicle.views, new Date(`${vehicle.createdAt}T12:00:00.000Z`), seed.sellerId !== marketplaceSellerId, seed.sellerId === marketplaceSellerId],
   );
   for (const [index, sourceUrl] of vehicle.images.entries()) {
     await executor.query(

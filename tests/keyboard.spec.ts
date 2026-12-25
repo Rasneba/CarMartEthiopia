@@ -20,7 +20,7 @@ test("skip link, menu focus trap, searchable select, and sheet Escape restore fo
   const firstMenuLink = dialog.getByRole("link", { name: "CarMart Ethiopia home" });
   await firstMenuLink.focus();
   await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("link", { name: /Install mobile app/ })).toBeFocused();
+  await expect(page.getByRole("link", { name: /Install the app/ })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(firstMenuLink).toBeFocused();
   await page.keyboard.press("Escape");
@@ -30,11 +30,11 @@ test("skip link, menu focus trap, searchable select, and sheet Escape restore fo
   await page.goto(`${baseURL}/cars`, { waitUntil: "networkidle" });
   const filterButton = page.getByRole("button", { name: "Filters", exact: true });
   await filterButton.click();
-  const sheet = page.getByRole("dialog", { name: "Find your vehicle" });
+  const sheet = page.getByRole("dialog", { name: "Filters" });
   await expect(sheet).toBeVisible();
   const brandTrigger = sheet.locator(".searchable-trigger").first();
   await brandTrigger.click();
-  const search = page.getByLabel("Search Brand", { exact: true });
+  const search = page.getByLabel("Search Make", { exact: true });
   await expect(search).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.locator(".searchable-popover [role='option']").first()).toBeFocused();
@@ -58,7 +58,7 @@ test("fixed mobile navigation and contact bars never cover final page content", 
       const clearance = await page.evaluate(() => {
         const bars = [...document.querySelectorAll<HTMLElement>(".bottom-nav,.mobile-contact-bar")].filter((element) => getComputedStyle(element).display !== "none").map((element) => element.getBoundingClientRect().top);
         const fixedTop = Math.min(...bars);
-        const footer = document.querySelector<HTMLElement>(".footer, .offline-page > section");
+        const footer = document.querySelector<HTMLElement>(".footer, .message-page");
         const lastLink = document.querySelector<HTMLElement>(".footer-bottom a:last-child");
         return { fixedTop, footerBottom: footer?.getBoundingClientRect().bottom, lastLinkBottom: lastLink?.getBoundingClientRect().bottom };
       });
@@ -71,7 +71,7 @@ test("fixed mobile navigation and contact bars never cover final page content", 
       await page.goto(baseURL + route, { waitUntil: "networkidle" });
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       await page.waitForTimeout(80);
-      const clearance = await page.evaluate(() => ({ fixedTop: document.querySelector<HTMLElement>(".bottom-nav")!.getBoundingClientRect().top, contentBottom: document.querySelector<HTMLElement>(".dashboard-demo-footer")!.getBoundingClientRect().bottom }));
+      const clearance = await page.evaluate(() => ({ fixedTop: document.querySelector<HTMLElement>(".bottom-nav")!.getBoundingClientRect().top, contentBottom: document.querySelector<HTMLElement>(".dashboard-content")!.getBoundingClientRect().bottom }));
       expect(clearance.contentBottom, `${width}px ${route} final content is covered`).toBeLessThanOrEqual(clearance.fixedTop + 1);
     }
     await context.close();

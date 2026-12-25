@@ -15,6 +15,9 @@ export type FaydaVerificationRecord = {
   createdAt: string;
 };
 
+// The audit log keeps only enough of the number to match a case. The full value stays in fayda_verifications.
+const maskNationalId = (value: string) => value ? `***${value.slice(-4)}` : "";
+
 export async function initiateFaydaVerification(userId: string, input: { nationalId: string; fullName: string; dateOfBirth?: string }) {
   const id = randomUUID();
   const evidenceUrl = `/api/fayda/evidence/${id}`;
@@ -29,7 +32,7 @@ export async function initiateFaydaVerification(userId: string, input: { nationa
   const faydaApiKey = process.env.FAYDA_API_KEY;
 
   if (!faydaBaseUrl || !faydaApiKey) {
-    await logAudit({ actorUserId: userId, action: "fayda.initiated", entity: "fayda_verification", recordId: id, metadata: { nationalId: input.nationalId, mode: "offline_pending_admin_review" } });
+    await logAudit({ actorUserId: userId, action: "fayda.initiated", entity: "fayda_verification", recordId: id, metadata: { nationalId: maskNationalId(input.nationalId), mode: "offline_pending_admin_review" } });
     return { id, status: "Pending", evidenceUrl, note: "Fayda API not configured. Verification will be completed by administrative review." };
   }
 
@@ -44,11 +47,11 @@ export async function initiateFaydaVerification(userId: string, input: { nationa
     if (!response.ok) throw new Error(data.error || `Fayda verification request failed (${response.status}).`);
 
     await query(`UPDATE ${table("fayda_verifications")} SET verification_status='Pending',updated_at=now() WHERE id=$1`, [id]);
-    await logAudit({ actorUserId: userId, action: "fayda.initiated", entity: "fayda_verification", recordId: id, metadata: { nationalId: input.nationalId, mode: "api", reference: data.reference || data.transaction_id || null } });
+    await logAudit({ actorUserId: userId, action: "fayda.initiated", entity: "fayda_verification", recordId: id, metadata: { nationalId: maskNationalId(input.nationalId), mode: "api", reference: data.reference || data.transaction_id || null } });
     return { id, status: "Pending", evidenceUrl, reference: data.reference || data.transaction_id || null };
   } catch (error) {
     await query(`UPDATE ${table("fayda_verifications")} SET verification_status='Rejected',updated_at=now() WHERE id=$1`, [id]);
-    await logAudit({ actorUserId: userId, action: "fayda.initiation_failed", entity: "fayda_verification", recordId: id, metadata: { nationalId: input.nationalId, error: error instanceof Error ? error.message : "unknown error" } });
+    await logAudit({ actorUserId: userId, action: "fayda.initiation_failed", entity: "fayda_verification", recordId: id, metadata: { nationalId: maskNationalId(input.nationalId), error: error instanceof Error ? error.message : "unknown error" } });
     throw error;
   }
 }
@@ -71,9 +74,9 @@ export async function completeFaydaVerification(verificationId: string, result: 
 
   if (status === "Verified") {
     await query(`UPDATE ${table("users")} SET fayda_id=$2,fayda_verified_at=now(),updated_at=now() WHERE id=$1`, [row.user_id, result.faydaId]);
-    await logAudit({ actorUserId: actorUserId, action: "fayda.verified", entity: "fayda_verification", recordId: verificationId, metadata: { userId: row.user_id, faydaId: result.faydaId, fullName: result.fullName } });
+    await logAudit({ actorUserId: actorUserId, action: "fayda.verified", entity: "fayda_verification", recordId: verificationId, metadata: { userId: row.user_id, faydaId: maskNationalId(result.faydaId) } });
   } else {
-    await logAudit({ actorUserId: actorUserId, action: "fayda.rejected", entity: "fayda_verification", recordId: verificationId, metadata: { userId: row.user_id, faydaId: result.faydaId, fullName: result.fullName } });
+    await logAudit({ actorUserId: actorUserId, action: "fayda.rejected", entity: "fayda_verification", recordId: verificationId, metadata: { userId: row.user_id, faydaId: maskNationalId(result.faydaId) } });
   }
 
   return { id: verificationId, userId: row.user_id, faydaId: result.faydaId, fullName: result.fullName, verificationStatus: status, verifiedAt: result.verified ? new Date().toISOString() : null };

@@ -4,13 +4,13 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "CarMart Ethiopia",
     short_name: "CarMart",
-    description: "Ethiopia's premium mobile-first automotive marketplace.",
+    description: "New and used cars for sale in Ethiopia, priced in birr.",
     start_url: "/?source=pwa",
     scope: "/",
     display: "standalone",
     orientation: "portrait-primary",
-    background_color: "#f7f5ef",
-    theme_color: "#0e2f25",
+    background_color: "#f7f7f5",
+    theme_color: "#ffffff",
     categories: ["shopping", "automotive"],
     lang: "en",
     dir: "ltr",
@@ -20,8 +20,8 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
     shortcuts: [
-      { name: "Explore vehicles", url: "/cars", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
-      { name: "Sell your vehicle", url: "/sell", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
+      { name: "Browse cars", url: "/cars", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
+      { name: "List your car", url: "/sell", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
     ],
   };
 }

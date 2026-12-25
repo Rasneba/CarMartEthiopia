@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RefreshCw, Wifi, WifiOff } from "lucide-react";
+import Link from "next/link";
 
 export function OfflineActions() {
   const [online, setOnline] = useState(true);
   useEffect(() => {
-    setOnline(navigator.onLine);
     const update = () => setOnline(navigator.onLine);
+    update();
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
-  return <><p className="offline-status" role="status">{online ? <Wifi size={17} /> : <WifiOff size={17} />}{online ? "You appear to be back online." : "You are currently offline."}</p><button type="button" className="button button-primary" onClick={() => window.location.reload()}><RefreshCw size={18} /> Try again</button></>;
+  return <><p role="status">{online ? "Your device is connected now." : "Your device has no connection."}</p><div className="button-row"><button type="button" className="button button-primary" onClick={() => window.location.reload()}>Try again</button><Link href="/" className="button button-outline">Go to the homepage</Link></div></>;
 }

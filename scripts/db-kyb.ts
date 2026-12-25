@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 async function main() {
+  process.env.ENABLE_DEMO_LISTINGS = "true"; // The fixtures drive this workflow.
   process.env.DATABASE_URL = "pglite://memory";
   process.env.DB_SCHEMA = "carmart_kyb_integration";
   process.env.AUTH_SECRET = "kyb-integration-secret-with-sufficient-length";
@@ -15,7 +16,7 @@ async function main() {
   const { RepositoryError } = repository;
   const schema = db.databaseSchema();
   const migrated = await applyMigrations(schema);
-  assert.equal(migrated.version, 4);
+  assert.equal(migrated.version, 5);
   await applyMigrations(schema);
   await seedDatabase();
 
@@ -164,7 +165,7 @@ async function main() {
   const approvedWorkspace = await kyb.getDealershipWorkspace(owner);
   assert.equal(approvedWorkspace?.dealership.status, "Approved");
   assert.equal(approvedWorkspace?.dealership.verificationLevel, "Premium Verified Dealer");
-  assert.equal(approvedWorkspace?.dealership.representativeFaydaStatus, "Verified");
+  assert.equal(approvedWorkspace?.dealership.representativeFaydaStatus, "Pending", "Manual review must not claim a Fayda check");
   assert.equal(approvedWorkspace?.dealership.identityReviewedBy, admin.subject);
   assert.equal(approvedWorkspace?.documents.every((document) => document.status === "Accepted"), true);
   assert.equal(approvedWorkspace?.badge, "Premium Verified Dealer");

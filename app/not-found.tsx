@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, SearchX } from "lucide-react";
 
 export default function NotFound() {
-  return <main className="offline-page" id="top"><section><span className="offline-icon"><SearchX size={34} /></span><p className="eyebrow">404 · WRONG TURN</p><h1>This road leads<br /><em>nowhere.</em></h1><p>The vehicle or page you requested could not be found. It may have been sold, moved, or removed.</p><Link href="/cars" className="button button-primary"><ArrowLeft size={18} /> Back to the collection</Link><Link href="/" className="button button-outline">Return home</Link></section></main>;
+  return <main id="top"><div className="container message-page"><h1>Page not found</h1><p>The address may be wrong, or the page may have been removed.</p><div className="button-row"><Link href="/cars" className="button button-primary">Browse cars</Link><Link href="/" className="button button-outline">Go to the homepage</Link></div></div></main>;
 }

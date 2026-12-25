@@ -64,7 +64,7 @@ for (const width of widths) {
     await capture({ path: "/admin", name: "admin" });
 
     if (width < 1024) await expect(page.locator(".bottom-nav")).toBeVisible();
-    else await expect(page.locator(".desktop-header")).toBeVisible();
+    else await expect(page.locator(".desktop-nav")).toBeVisible();
     await context.close();
     testInfo.attach("viewport", { body: `${width}px completed`, contentType: "text/plain" });
   });

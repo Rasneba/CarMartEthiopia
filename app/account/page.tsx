@@ -1,20 +1,64 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, Building2, Heart, LayoutDashboard, MessageSquare, ShieldCheck, UserRound } from "lucide-react";
-import { Footer } from "@/components/Footer";
+import { ChevronRight } from "lucide-react";
 import { SignOutButton } from "@/components/AccountTools";
+import { AccountUpgrade } from "@/components/AccountUpgrade";
+import { Footer } from "@/components/Footer";
+import { GoogleButton } from "@/components/GoogleButton";
 import { PwaInstallCard } from "@/components/PwaInstallCard";
-import { getDemoSession } from "@/lib/auth";
-import { getAccountData } from "@/lib/repository";
+import { getSession } from "@/lib/auth";
 import { getDealershipMembership } from "@/lib/dealerships";
+import { googleErrorMessage, googleOAuthConfigured } from "@/lib/oauth";
+import { getAccountData, getBuyerInquiries } from "@/lib/repository";
 
-export const metadata: Metadata = { title: "My account" };
+export const metadata: Metadata = { title: "Your account" };
 export const dynamic = "force-dynamic";
 
-export default async function AccountPage() {
-  const session = await getDemoSession();
-  if (!session) return <main id="top"><section className="simple-hero account-logged-out"><div className="container"><span className="account-hero-icon"><UserRound size={30} /></span><p className="eyebrow">YOUR PERSONAL GARAGE</p><h1>Every journey,<br /><em>in one place.</em></h1><p>Sign in to keep your shortlist, inquiries, and marketplace activity close at hand.</p><div className="account-login-actions"><Link href="/login" className="button button-brass">Sign in <ArrowRight size={18} /></Link><Link href="/login" className="button button-ghost">Create account</Link></div></div></section><section className="container account-benefits"><article><Heart size={23} /><h2>Your shortlist</h2><p>Return to the vehicles that caught your attention.</p></article><article><MessageSquare size={23} /><h2>Your inquiries</h2><p>Keep seller conversations organized and easy to find.</p></article><article><ShieldCheck size={23} /><h2>Your workspaces</h2><p>Access dealer and admin tools only with the right role.</p></article></section><div className="container account-pwa-wrap"><PwaInstallCard /></div><Footer /></main>;
-  const account = await getAccountData(session);
-  const membership = await getDealershipMembership(session);
-  return <main id="top"><section className="simple-hero"><div className="container"><p className="eyebrow">{(session.accountType || "buyer").replace("_", " ").toUpperCase()} ACCOUNT · {session.role.toUpperCase()}</p><div className="simple-hero-row"><div><h1>Good to see <em>you.</em></h1><p>Your secure workspace is ready.</p></div><SignOutButton /></div></div></section><section className="container account-dashboard"><div className="account-summary-grid"><Link href="/favorites" className="account-summary-card"><Heart size={23} /><span>Saved vehicles</span><strong>{account.favorites}</strong><small>View your shortlist <ArrowRight size={15} /></small></Link><div className="account-summary-card"><MessageSquare size={23} /><span>My inquiries</span><strong>{account.inquiries}</strong><small>Saved buyer inquiries</small></div><Link href={session.role === "admin" ? "/admin" : session.role === "dealer" ? "/dealer" : "/sell"} className="account-summary-card"><LayoutDashboard size={23} /><span>{session.role === "customer" ? "Sell a vehicle" : "My workspace"}</span><strong>{session.role === "customer" ? "Go" : session.role}</strong><small>Open workspace <ArrowRight size={15} /></small></Link>{membership && <Link href="/dealership" className="account-summary-card"><Building2 size={23} /><span>Dealership verification</span><strong>{membership.dealership.status}</strong><small>{membership.role} · Open KYB workspace <ArrowRight size={15} /></small></Link>}{session.role === "dealer" && !membership && <Link href="/dealership" className="account-summary-card"><Building2 size={23} /><span>Dealership verification</span><strong>Start KYB</strong><small>Verify your business <ArrowRight size={15} /></small></Link>}{session.role === "admin" && <Link href="/admin/dealerships" className="account-summary-card"><Building2 size={23} /><span>Dealership KYB review</span><strong>Open</strong><small>Review dealership cases <ArrowRight size={15} /></small></Link>}</div><div className="account-details-card"><div><p className="eyebrow">SESSION DETAILS</p><h2>Signed in as {session.name}</h2><p>{session.email}{session.phone ? ` · ${session.phone}` : ""}. This HTTP-only session is verified against the database. Favorites and inquiries are persisted in PostgreSQL.</p></div><span><ShieldCheck size={18} /> Server verified</span></div></section><div className="container account-pwa-wrap"><PwaInstallCard /></div><Footer /></main>;
+type Search = { error?: string; google?: string; welcome?: string };
+
+function AccountLink({ href, title, detail }: { href: string; title: string; detail: string }) {
+  return <Link href={href}><span><strong>{title}</strong><small>{detail}</small></span><ChevronRight size={20} aria-hidden="true" /></Link>;
+}
+
+export default async function AccountPage({ searchParams }: { searchParams: Promise<Search> }) {
+  const [session, search] = await Promise.all([getSession(), searchParams]);
+  if (!session) return (
+    <main id="top">
+      <div className="container message-page"><h1>Your account</h1><p>Sign in to see your saved cars on any device, follow your messages to sellers, and manage your listings.</p><div className="button-row"><Link href="/login" className="button button-primary">Sign in</Link><Link href="/login?mode=register" className="button button-outline">Create an account</Link></div></div>
+      <div className="container account-install"><PwaInstallCard /></div>
+      <Footer />
+    </main>
+  );
+  const [account, membership, inquiries] = await Promise.all([getAccountData(session), getDealershipMembership(session), getBuyerInquiries(session)]);
+  const sells = session.role !== "customer" || session.accountType === "individual_seller" || Boolean(membership);
+  const oauthError = googleErrorMessage(search.error);
+  return (
+    <main id="top">
+      <div className="container">
+        <div className="account-head"><div><h1>{session.name}</h1><p>{[session.email, session.phone].filter(Boolean).join(", ")}</p></div><SignOutButton /></div>
+        {oauthError && <p className="notice error account-notice" role="alert">{oauthError}</p>}
+        {search.google === "connected" && <p className="notice success account-notice" role="status">Google is connected. You can use it to sign in next time.</p>}
+        {search.welcome === "1" && <p className="notice success account-notice" role="status">Your account is ready.</p>}
+        <div className="account-columns">
+          <nav className="account-links" aria-label="Account">
+            <AccountLink href="/favorites" title="Saved cars" detail={`${account.favorites} saved`} />
+            {session.role === "admin" && <><AccountLink href="/admin" title="Marketplace admin" detail="Listings, sellers, users, and messages" /><AccountLink href="/admin/dealerships" title="Dealership reviews" detail="Check documents and approve dealerships" /></>}
+            {sells && session.role !== "admin" && <AccountLink href="/dealer" title={session.role === "dealer" || membership ? "Inventory and inquiries" : "My listings and inquiries"} detail="Edit listings and answer buyers" />}
+            {sells && <AccountLink href="/sell" title="List a car" detail="Start a listing or continue your draft" />}
+            {membership ? <AccountLink href="/dealership" title="Dealership verification" detail={`${membership.dealership.status}. You are ${membership.role === "Owner" ? "the owner" : `on staff as ${membership.role.toLowerCase()}`}.`} /> : session.role === "dealer" && <AccountLink href="/dealership" title="Dealership verification" detail="Not started" />}
+          </nav>
+          <section aria-labelledby="messages-title"><h2 id="messages-title">Messages you sent</h2>
+            {inquiries.length === 0 ? <p className="muted">When you message a seller while signed in, the message and any reply appear here.</p> : <ul className="inquiry-history">{inquiries.map((item) => <li key={item.id}>
+              <div>{item.available ? <Link href={`/cars/${item.listingId}`}>{item.vehicle}</Link> : <span>{item.vehicle} (no longer listed)</span>}<span className="muted">{item.time}</span></div>
+              <p>{item.message}</p>{item.response ? <blockquote><strong>Seller&apos;s reply</strong><p>{item.response}</p></blockquote> : <p>No reply saved on CarMart yet.</p>}
+            </li>)}</ul>}
+          </section>
+          {!sells && <section aria-labelledby="sell-title"><h2 id="sell-title">Start selling</h2><AccountUpgrade hasPhone={Boolean(session.phone)} /></section>}
+          {googleOAuthConfigured() && !session.demo && <section aria-labelledby="google-title"><h2 id="google-title">Google sign-in</h2>{account.googleConnected ? <p className="muted">Connected. You can sign in with Google.</p> : <><p className="muted account-google-note">Connect the Google account that uses {session.email}.</p><GoogleButton next="" label="Connect Google" /></>}</section>}
+          <PwaInstallCard />
+        </div>
+      </div>
+      <Footer />
+    </main>
+  );
 }

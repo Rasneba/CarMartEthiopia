@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     const result = await requestPasswordReset(body.identifier ?? body.email ?? body.phone);
     const payload: Record<string, unknown> = {
       ok: true,
-      message: "If an account exists for that email or phone, password reset instructions are sent when email delivery is configured.",
+      message: "If an account matches, the reset link goes to its email address. It works for one hour.",
     };
     if (result.developmentToken) payload.developmentResetToken = result.developmentToken;
     return NextResponse.json(payload, { headers: noStore });

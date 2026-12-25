@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { SearchExperience } from "@/components/SearchExperience";
 import { Footer } from "@/components/Footer";
+import { SearchExperience } from "@/components/SearchExperience";
 import { getPublicVehicles } from "@/lib/repository";
+import { toCardVehicle } from "@/lib/search";
 
-export const metadata: Metadata = { title: "Search vehicles", description: "Find your next vehicle by brand, model, price, year, location, and condition." };
+export const metadata: Metadata = { title: "Search cars", description: "Search cars for sale in Ethiopia by make, model, price, year, mileage, fuel, transmission, and location." };
 export const dynamic = "force-dynamic";
 
 export default async function SearchPage() {
-  const catalog = await getPublicVehicles();
-  return <main id="top"><Suspense fallback={<div className="container page-loading">Loading search…</div>}><SearchExperience catalog={catalog} /></Suspense><Footer /></main>;
+  const catalog = (await getPublicVehicles()).map(toCardVehicle);
+  return <main id="top"><Suspense fallback={<div className="container page-intro">Loading search</div>}><SearchExperience catalog={catalog} /></Suspense><Footer /></main>;
 }

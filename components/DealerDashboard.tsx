@@ -2,199 +2,243 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { BarChart3, Car, CheckCircle2, Clock, Edit3, ExternalLink, Eye, ImagePlus, LayoutDashboard, MessageSquare, Plus, Search, Send, ShieldCheck, Trash2, TrendingUp, Upload, Users } from "lucide-react";
-import { DashboardShell, type DashboardTab } from "./DashboardShell";
-import { MobileSheet } from "./MobileSheet";
-import { formatMileage, formatPrice } from "@/lib/vehicles";
+import { FormEvent, useCallback, useMemo, useState } from "react";
+import { BarChart3, Car, LayoutDashboard, MessageSquare, Store } from "lucide-react";
 import type { DealerInquiry, DealerInventoryItem, DealerProfile, DealerStaffOption } from "@/lib/repository";
-import { cn } from "@/lib/utils";
+import { formatPrice, mileageLabel, vehicleTitle } from "@/lib/vehicles";
+import { DashboardShell, type DashboardMessage, type DashboardTab } from "./DashboardShell";
+import { EmptyState } from "./EmptyState";
+import { ImageUpload } from "./ImageUpload";
+import { MobileSheet } from "./MobileSheet";
+import { StatusBadge, listingState } from "./StatusBadge";
 
-const tabs: DashboardTab[] = [{ id: "overview", label: "Overview", icon: LayoutDashboard }, { id: "inventory", label: "Inventory", icon: Car }, { id: "inquiries", label: "Inquiries", icon: MessageSquare }, { id: "profile", label: "Profile", icon: ShieldCheck }, { id: "performance", label: "Performance", icon: BarChart3 }];
-type InventoryItem = DealerInventoryItem;
-type Inquiry = DealerInquiry;
+type Props = { initialInventory: DealerInventoryItem[]; initialInquiries: DealerInquiry[]; sellerName: string; initialSeller?: DealerProfile | null; membershipRole?: string | null; initialStaff?: DealerStaffOption[]; mode?: "dealer" | "private" | "admin" };
 
-export function DealerDashboard({ initialInventory, initialInquiries, sellerName, initialSeller, membershipRole = null, initialStaff = [] }: { initialInventory: DealerInventoryItem[]; initialInquiries: DealerInquiry[]; sellerName: string; initialSeller?: DealerProfile | null; membershipRole?: string | null; initialStaff?: DealerStaffOption[] }) {
+const errorText = (error: unknown, fallback: string) => error instanceof Error && !(error instanceof TypeError) ? error.message : fallback;
+const contactHref = (contact: string) => contact.includes("@") ? `mailto:${contact}` : `tel:${contact.replace(/[^\d+]/g, "")}`;
+
+export function DealerDashboard({ initialInventory, initialInquiries, sellerName, initialSeller, membershipRole = null, initialStaff = [], mode = "dealer" }: Props) {
   const [activeTab, setActiveTab] = useState("overview");
   const [inventory, setInventory] = useState(initialInventory);
   const [inquiries, setInquiries] = useState(initialInquiries);
   const [seller, setSeller] = useState<DealerProfile | null>(initialSeller || null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
-  const [editItem, setEditItem] = useState<InventoryItem | null>(null);
-  const [editPrice, setEditPrice] = useState("");
-  const [editMileage, setEditMileage] = useState("");
-  const [editStaffUserId, setEditStaffUserId] = useState("");
-  const [photoItem, setPhotoItem] = useState<InventoryItem | null>(null);
-  const [selectedInquiry, setSelectedInquiry] = useState<Inquiry | null>(null);
-  const [response, setResponse] = useState("");
+  const [editItem, setEditItem] = useState<DealerInventoryItem | null>(null);
+  const [edit, setEdit] = useState({ price: "", mileage: "", staff: "" });
+  const [selected, setSelected] = useState<DealerInquiry | null>(null);
+  const [reply, setReply] = useState("");
   const [busy, setBusy] = useState("");
-  const [notice, setNotice] = useState("");
-  const [profileBusy, setProfileBusy] = useState(false);
-  const [documentBusy, setDocumentBusy] = useState(false);
+  const [sheetError, setSheetError] = useState("");
+  const [message, setMessage] = useState<DashboardMessage>(null);
   const [documentFile, setDocumentFile] = useState<File | null>(null);
-  const [profileForm, setProfileForm] = useState({
-    name: initialSeller?.name || sellerName || "", area: initialSeller?.area || "", phone: initialSeller?.phone || "",
-    email: initialSeller?.email || "", description: initialSeller?.description || "", logoUrl: initialSeller?.logoUrl || "",
-  });
+  const [profile, setProfile] = useState({ name: initialSeller?.name || sellerName || "", area: initialSeller?.area || "", phone: initialSeller?.phone || "", email: initialSeller?.email || "", description: initialSeller?.description || "", logoUrl: initialSeller?.logoUrl || "" });
 
-  useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(""), 5000); return () => window.clearTimeout(timer); }, [notice]);
-  const filteredInventory = useMemo(() => inventory.filter((item) => `${item.vehicle.brand} ${item.vehicle.model}`.toLowerCase().includes(query.toLowerCase()) && (statusFilter === "All" || item.status === statusFilter)), [inventory, query, statusFilter]);
+  const dismiss = useCallback(() => setMessage(null), []);
+  const ok = (text: string) => setMessage({ text, tone: "success" });
+  const failed = (error: unknown, fallback: string) => setMessage({ text: errorText(error, fallback), tone: "error" });
+  const state = (item: DealerInventoryItem) => listingState(item.moderationStatus, item.status);
+  const filtered = useMemo(() => inventory.filter((item) => vehicleTitle(item.vehicle).toLowerCase().includes(query.trim().toLowerCase()) && (statusFilter === "All" || listingState(item.moderationStatus, item.status) === statusFilter)), [inventory, query, statusFilter]);
   const newInquiries = inquiries.filter((inquiry) => inquiry.status === "New").length;
-  const notifications = [
-    ...inquiries.filter((inquiry) => inquiry.status === "New").slice(0, 3).map((inquiry) => ({ title: "New saved inquiry", detail: `${inquiry.vehicle} · ${inquiry.time}` })),
-    ...inventory.filter((item) => item.moderationStatus === "Pending" || item.moderationStatus === "Rejected").slice(0, 2).map((item) => ({ title: item.moderationStatus === "Rejected" ? "Listing rejected — review and resubmit" : "Listing awaiting moderation", detail: `${item.vehicle.brand} ${item.vehicle.model}` })),
+  const views = inventory.reduce((total, item) => total + item.views, 0);
+  const inquiryTotal = inventory.reduce((total, item) => total + item.inquiries, 0);
+  const canAssign = membershipRole === "Owner" || membershipRole === "Manager";
+  const canEditProfile = mode === "dealer" && Boolean(seller) && (!membershipRole || membershipRole === "Owner");
+  const tabs: DashboardTab[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard }, { id: "inventory", label: mode === "private" ? "Listings" : "Inventory", icon: Car }, { id: "inquiries", label: "Inquiries", icon: MessageSquare, count: newInquiries },
+    ...(mode === "dealer" ? [{ id: "profile", label: "Profile", icon: Store }] : []), { id: "performance", label: "Performance", icon: BarChart3 },
   ];
-  const totalViews = inventory.reduce((total, item) => total + item.views, 0);
-  const totalInquiries = inventory.reduce((total, item) => total + item.inquiries, 0);
-  const conversion = totalViews ? (totalInquiries / totalViews * 100).toFixed(1) : "0.0";
-  const chart = inventory.slice(0, 7);
-  const maximumViews = Math.max(1, ...chart.map((item) => item.views));
-  const currentSellerName = seller?.name || sellerName;
-  const verificationLabel = seller?.verificationStatus || seller?.status || "Pending";
-  const canAssignListings = membershipRole === "Owner" || membershipRole === "Manager";
+  const notifications = [
+    ...inventory.filter((item) => item.moderationStatus === "Rejected").slice(0, 3).map((item) => ({ title: `${vehicleTitle(item.vehicle)} needs changes`, detail: item.moderationReason || "Edit the listing, then submit it again." })),
+    ...(newInquiries ? [{ title: `${newInquiries} ${newInquiries === 1 ? "buyer is" : "buyers are"} waiting for a reply`, detail: "Open Inquiries to answer." }] : []),
+  ];
 
   async function dealerAction(payload: Record<string, unknown>) {
-    const result = await fetch("/api/dealer/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    const data = await result.json();
-    if (!result.ok) throw new Error(data.error || "The action could not be completed.");
+    const response = await fetch("/api/dealer/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "That change could not be saved.");
     return data;
   }
+  const patchItem = (id: string, change: (item: DealerInventoryItem) => DealerInventoryItem) => setInventory((current) => current.map((item) => item.vehicle.id === id ? change(item) : item));
 
-  async function updateAvailability(item: InventoryItem, status: string) {
+  async function updateAvailability(item: DealerInventoryItem, status: string) {
     setBusy(item.vehicle.id);
     try {
       const data = await dealerAction({ action: "availability", vehicleId: item.vehicle.id, status });
-      setInventory((current) => current.map((entry) => entry.vehicle.id === item.vehicle.id ? { ...entry, status, lifecycleStatus: data.lifecycleStatus || entry.lifecycleStatus, vehicle: { ...entry.vehicle, status } } : entry));
-      setNotice(`${item.vehicle.model} marked ${status}. Saved to PostgreSQL.`);
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Update failed."); }
+      patchItem(item.vehicle.id, (entry) => ({ ...entry, status, lifecycleStatus: data.lifecycleStatus || entry.lifecycleStatus }));
+      ok(`${vehicleTitle(item.vehicle)} is now marked ${listingState(item.moderationStatus, status).toLowerCase()}.`);
+    } catch (error) { failed(error, "The status could not be changed."); }
     finally { setBusy(""); }
   }
 
-  async function resubmitListing(item: InventoryItem) {
-    setBusy(`resubmit-${item.vehicle.id}`);
+  async function resubmit(item: DealerInventoryItem) {
+    setBusy(item.vehicle.id);
     try {
       await dealerAction({ action: "resubmit", vehicleId: item.vehicle.id });
-      setInventory((current) => current.map((entry) => entry.vehicle.id === item.vehicle.id ? { ...entry, status: "Pending", moderationStatus: "Pending", moderationReason: null, lifecycleStatus: "Pending Review" } : entry));
-      setNotice(`${item.vehicle.brand} ${item.vehicle.model} resubmitted for moderation.`);
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Resubmission failed."); }
+      patchItem(item.vehicle.id, (entry) => ({ ...entry, status: "Pending", moderationStatus: "Pending", moderationReason: null, lifecycleStatus: "Pending Review" }));
+      ok(`${vehicleTitle(item.vehicle)} is back in review.`);
+    } catch (error) { failed(error, "The listing could not be submitted again."); }
     finally { setBusy(""); }
-  }
-
-  function openEdit(item: InventoryItem) {
-    setEditItem(item);
-    setEditPrice(String(item.price));
-    setEditMileage(String(item.mileage));
-    setEditStaffUserId(item.assignedStaffUserId || "");
   }
 
   async function saveEdit(event: FormEvent) {
     event.preventDefault();
-    if (!editItem) return;
+    if (!editItem || busy) return;
     setBusy("edit");
+    setSheetError("");
     try {
-      const data = await dealerAction({ action: "edit", vehicleId: editItem.vehicle.id, price: Number(editPrice), mileage: Number(editMileage), ...(canAssignListings ? { assignedStaffUserId: editStaffUserId || null } : {}) });
-      setInventory((current) => current.map((entry) => entry.vehicle.id === editItem.vehicle.id ? { ...entry, price: Number(editPrice), mileage: Number(editMileage), assignedStaffUserId: canAssignListings ? data.assignedStaffUserId || null : entry.assignedStaffUserId, assignedStaffName: canAssignListings ? data.assignedStaffName || null : entry.assignedStaffName, vehicle: { ...entry.vehicle, price: Number(editPrice), mileage: Number(editMileage) } } : entry));
+      const price = Number(edit.price); const mileage = Number(edit.mileage);
+      const data = await dealerAction({ action: "edit", vehicleId: editItem.vehicle.id, price, mileage, ...(canAssign ? { assignedStaffUserId: edit.staff || null } : {}) });
+      patchItem(editItem.vehicle.id, (entry) => ({ ...entry, price, mileage, ...(canAssign ? { assignedStaffUserId: data.assignedStaffUserId || null, assignedStaffName: data.assignedStaffName || null } : {}), vehicle: { ...entry.vehicle, price, mileage, priceOnRequest: false } }));
       setEditItem(null);
-      setNotice("Listing edits saved to PostgreSQL.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Edit failed."); }
-    finally { setBusy(""); }
-  }
-
-  async function removePhoto(item: InventoryItem, imageUrl: string, index: number) {
-    const photoId = imageUrl.split("?")[0].split("/").pop() || "";
-    if (!photoId) return;
-    setBusy(`photo-${photoId}`);
-    try {
-      const result = await fetch(`/api/listings/${encodeURIComponent(item.vehicle.id)}/photos/${encodeURIComponent(photoId)}`, { method: "DELETE" });
-      const data = await result.json();
-      if (!result.ok) throw new Error(data.error || "The photo could not be deleted.");
-      const nextImages = item.vehicle.images.filter((_, position) => position !== index);
-      setInventory((current) => current.map((entry) => entry.vehicle.id === item.vehicle.id ? { ...entry, vehicle: { ...entry.vehicle, images: nextImages } } : entry));
-      setPhotoItem((current) => current && current.vehicle.id === item.vehicle.id ? { ...current, vehicle: { ...current.vehicle, images: nextImages } } : current);
-      setNotice("Photo deleted from PostgreSQL.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Photo deletion failed."); }
+      ok("Listing updated.");
+    } catch (error) { setSheetError(errorText(error, "The listing could not be updated.")); }
     finally { setBusy(""); }
   }
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
-    setProfileBusy(true);
+    if (busy) return;
+    setBusy("profile");
     try {
-      const result = await fetch("/api/dealer/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profileForm) });
-      const data = await result.json();
-      if (!result.ok) throw new Error(data.error || "The dealership profile could not be saved.");
+      const response = await fetch("/api/dealer/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...profile, logoUrl: seller?.logoUrl || "" }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "The profile could not be saved.");
       setSeller(data.profile);
-      setNotice("Dealership profile saved to PostgreSQL.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Profile update failed."); }
-    finally { setProfileBusy(false); }
+      ok("Profile saved.");
+    } catch (error) { failed(error, "The profile could not be saved."); }
+    finally { setBusy(""); }
   }
 
   async function uploadDocument(event: FormEvent) {
     event.preventDefault();
-    if (!documentFile) { setNotice("Choose a verification document first."); return; }
-    setDocumentBusy(true);
+    if (!documentFile || busy) return;
+    setBusy("document");
     try {
-      const payload = new FormData();
-      payload.append("document", documentFile);
-      const result = await fetch("/api/dealer/document", { method: "POST", body: payload });
-      const data = await result.json();
-      if (!result.ok) throw new Error(data.error || "The verification document could not be uploaded.");
-      setSeller((current) => current ? { ...current, documentName: data.documentName } : current);
+      const data = new FormData();
+      data.append("document", documentFile);
+      const response = await fetch("/api/dealer/document", { method: "POST", body: data });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The document could not be uploaded.");
+      setSeller((current) => current ? { ...current, documentName: result.documentName } : current);
       setDocumentFile(null);
-      setNotice("Verification document saved privately. An administrator can now review it.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Document upload failed."); }
-    finally { setDocumentBusy(false); }
-  }
-
-  async function sendResponse(event: FormEvent) {
-    event.preventDefault();
-    if (!selectedInquiry) return;
-    setBusy("response");
-    try {
-      await dealerAction({ action: "respond", inquiryId: selectedInquiry.id, message: response });
-      setInquiries((current) => current.map((inquiry) => inquiry.id === selectedInquiry.id ? { ...inquiry, status: "Replied", response } : inquiry));
-      setSelectedInquiry(null);
-      setResponse("");
-      setNotice("Response saved. No email, SMS, or WhatsApp message was delivered.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Response failed."); }
+      ok("Document saved. Only CarMart staff can open it.");
+    } catch (error) { failed(error, "The document could not be uploaded."); }
     finally { setBusy(""); }
   }
 
-  const stats = [
-    { label: "Active vehicles", value: inventory.filter((item) => item.status === "Active").length, note: "Live in inventory", icon: Car, tab: "inventory" },
-    { label: "Pending approvals", value: inventory.filter((item) => item.moderationStatus === "Pending").length, note: "Awaiting moderation", icon: Clock, tab: "inventory" },
-    { label: "Sold vehicles", value: inventory.filter((item) => item.status === "Sold").length, note: "Marked as sold", icon: CheckCircle2, tab: "inventory" },
-    { label: "New inquiries", value: newInquiries, note: "Ready for your response", icon: MessageSquare, tab: "inquiries" },
+  async function sendReply(event: FormEvent) {
+    event.preventDefault();
+    if (!selected || busy) return;
+    setBusy("reply");
+    setSheetError("");
+    try {
+      await dealerAction({ action: "respond", inquiryId: selected.id, message: reply });
+      setInquiries((current) => current.map((inquiry) => inquiry.id === selected.id ? { ...inquiry, status: "Replied", response: reply } : inquiry));
+      setSelected(null);
+      ok("Reply saved. CarMart did not send an email or SMS, so contact the buyer directly too.");
+    } catch (error) { setSheetError(errorText(error, "The reply could not be saved.")); }
+    finally { setBusy(""); }
+  }
+
+  function openInquiry(inquiry: DealerInquiry) { setSelected(inquiry); setReply(inquiry.response || ""); setSheetError(""); }
+
+  function inventoryRow(item: DealerInventoryItem) {
+    const { vehicle } = item;
+    const title = vehicleTitle(vehicle);
+    const options = item.moderationStatus === "Approved" ? ["Active", "Reserved", "Sold", "Unavailable", "Archived"] : ["Pending", "Archived"];
+    if (!options.includes(item.status)) options.unshift(item.status);
+    const optionLabel = (status: string) => status === "Active" ? "Live" : status === "Unavailable" ? "Hidden" : status === "Pending" ? "In review" : status;
+    return (
+      <article className="dealer-inventory-card" key={vehicle.id}>
+        <Link href={`/cars/${vehicle.id}`} className="row-photo" tabIndex={-1} aria-hidden="true"><Image src={vehicle.images[0]} alt="" fill unoptimized={vehicle.images[0].startsWith("/api/")} sizes="144px" /></Link>
+        <div className="row-main">
+          <div className="row-title"><h3><Link href={`/cars/${vehicle.id}`}>{title}</Link></h3><StatusBadge status={state(item)} /></div>
+          <strong className="price">{formatPrice(item.price, vehicle.priceOnRequest)}</strong>
+          <p>{mileageLabel(vehicle)}. {item.views.toLocaleString("en-US")} {item.views === 1 ? "view" : "views"}, {item.inquiries} {item.inquiries === 1 ? "inquiry" : "inquiries"}.{membershipRole && ` ${item.assignedStaffName ? `Assigned to ${item.assignedStaffName}` : "Not assigned"}.`}</p>
+          {item.moderationStatus === "Rejected" && <p className="field-error">{item.moderationReason || "CarMart did not approve this listing. Edit it, then submit it again."}</p>}
+        </div>
+        <div className="row-actions">
+          <label><span className="sr-only">Status of {title}</span><select className="select" value={item.status} disabled={busy === vehicle.id} onChange={(event) => updateAvailability(item, event.target.value)}>{options.map((status) => <option key={status} value={status}>{optionLabel(status)}</option>)}</select></label>
+          <Link href={`/dealer/listings/${vehicle.id}/edit`} className="button button-outline button-small" aria-label={`Edit ${title}`}>Edit</Link>
+          <button type="button" className="button button-outline button-small" aria-label={`Change price of ${title}`} onClick={() => { setEditItem(item); setEdit({ price: item.price ? String(item.price) : "", mileage: String(item.mileage), staff: item.assignedStaffUserId || "" }); setSheetError(""); }}>Price{canAssign ? " and staff" : ""}</button>
+          {item.moderationStatus === "Rejected" && <button type="button" className="button button-dark button-small" disabled={busy === vehicle.id} onClick={() => resubmit(item)}>Submit again</button>}
+        </div>
+      </article>
+    );
+  }
+
+  const inquiryRow = (inquiry: DealerInquiry) => (
+    <article className="dashboard-inquiry-card" key={inquiry.id}>
+      <div className="row-title"><h3>{inquiry.buyer}</h3><StatusBadge status={inquiry.status} /></div>
+      <p className="muted">{inquiry.vehicle}, {inquiry.time}</p>
+      <p className="inquiry-message">{inquiry.message}</p>
+      {inquiry.response && <blockquote><strong>Your reply</strong><p>{inquiry.response}</p></blockquote>}
+      <div className="button-row"><a className="button button-outline button-small" href={contactHref(inquiry.contact)}>{inquiry.contact}</a><button type="button" className="button button-dark button-small" onClick={() => openInquiry(inquiry)}>{inquiry.response ? "Edit reply" : "Reply"}</button></div>
+    </article>
+  );
+
+  const counts = [
+    { label: "Live", value: inventory.filter((item) => state(item) === "Live").length, filter: "Live" }, { label: "In review", value: inventory.filter((item) => state(item) === "In review").length, filter: "In review" },
+    { label: "Needs changes", value: inventory.filter((item) => state(item) === "Needs changes").length, filter: "Needs changes" }, { label: "Sold", value: inventory.filter((item) => state(item) === "Sold").length, filter: "Sold" },
   ];
-
-  function inventoryCard(item: InventoryItem) {
-    const name = `${item.vehicle.brand} ${item.vehicle.model}`;
-    const cover = item.vehicle.images[0] || "/images/vehicle-suv.jpg";
-    const rejected = item.moderationStatus === "Rejected" || item.lifecycleStatus === "Rejected";
-    return <article className="dealer-inventory-card" key={item.vehicle.id}><Link href={`/cars/${item.vehicle.id}`} className="dealer-inventory-image"><Image src={cover} alt={name} fill unoptimized={cover.startsWith("/api/")} sizes="140px" /></Link><div className="dealer-inventory-info"><div><span className={cn("status-badge", item.status.toLowerCase())}>{item.status}</span><span className="listing-id">#{item.vehicle.id.slice(0, 12)}</span></div><Link href={`/cars/${item.vehicle.id}`}><h3>{name}</h3></Link><strong>{formatPrice(item.price, item.vehicle.priceOnRequest)}</strong><p>{item.vehicle.year} · {formatMileage(item.mileage)}</p>{rejected && <p className="field-error">{item.moderationReason || "Rejected by moderation. Review the listing and resubmit when ready."}</p>}<div className="inventory-performance-mini"><span><Eye size={14} /> {item.views.toLocaleString()} views</span><span><MessageSquare size={14} /> {item.inquiries} inquiries</span>{membershipRole && <span><Users size={14} /> {item.assignedStaffName || "Unassigned"}</span>}<span><ShieldCheck size={14} /> {item.moderationStatus}</span></div></div><div className="dealer-inventory-actions"><label><span className="sr-only">Availability for {name}</span><select value={item.status} disabled={busy === item.vehicle.id} onChange={(event) => updateAvailability(item, event.target.value)}><option>Active</option><option>Pending</option><option>Reserved</option><option>Sold</option><option>Unavailable</option><option>Archived</option></select></label><button type="button" className="button button-outline button-small" onClick={() => openEdit(item)}><Edit3 size={15} /> Edit</button><button type="button" className="icon-button" onClick={() => setPhotoItem(item)} aria-label={`Manage photos for ${name}`}><ImagePlus size={18} /></button>{rejected && <button type="button" className="button button-primary button-small" disabled={busy === `resubmit-${item.vehicle.id}`} onClick={() => resubmitListing(item)}><Upload size={15} /> {busy === `resubmit-${item.vehicle.id}` ? "Resubmitting…" : "Resubmit"}</button>}<Link href={`/cars/${item.vehicle.id}`} className="icon-button" aria-label={`View ${name} listing`}><ExternalLink size={18} /></Link></div></article>;
-  }
-
-  function inquiryCard(inquiry: Inquiry, compact = false) {
-    return <article className={cn("dashboard-inquiry-card", compact && "compact")} key={inquiry.id}><div className="inquiry-card-header"><span className="buyer-avatar">{inquiry.buyer.replace("Demo Buyer ", "")}</span><div><h3>{inquiry.buyer}</h3><p>{inquiry.vehicle} · {inquiry.time}</p></div><span className={cn("status-badge", inquiry.status.toLowerCase())}>{inquiry.status}</span></div><p className="inquiry-message">{inquiry.message}</p>{!compact && <div className="inquiry-card-actions"><span>{inquiry.contact} · stored privately</span><button type="button" className="button button-primary button-small" onClick={() => { setSelectedInquiry(inquiry); setResponse(inquiry.response || `Hello, thank you for your interest in the ${inquiry.vehicle}. `); }}><Send size={15} /> Respond</button></div>}</article>;
-  }
+  const noListings = <EmptyState title="No listings yet" action={<Link href="/sell" className="button button-primary">List a car</Link>}>Your cars appear here with their review status.</EmptyState>;
 
   return (
-    <DashboardShell role="Dealer" title={`Good morning, ${currentSellerName}.`} subtitle="Here’s what’s happening with your live inventory today." notifications={notifications} tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} actions={<><Link href="/dealership" className="button button-outline button-small"><ShieldCheck size={16} /> Dealership KYB</Link><Link href="/sell" className="button button-primary button-small"><Plus size={17} /> Add vehicle</Link></>}>
-      {notice && <div className="dashboard-notice" role="status"><CheckCircle2 size={18} /><span>{notice}</span><button type="button" onClick={() => setNotice("")}>Dismiss</button></div>}
+    <DashboardShell label="Seller" title={mode === "admin" ? "All inventory" : mode === "private" ? "My listings" : seller?.name || sellerName} subtitle={mode === "admin" ? "Every seller's listings and inquiries." : undefined} tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} notifications={notifications} message={message} onDismiss={dismiss}
+      actions={<>{mode === "dealer" && <Link href="/dealership" className="button button-outline button-small">Verification</Link>}<Link href="/sell" className="button button-primary button-small">List a car</Link></>}>
+      {seller && seller.status !== "Approved" && <p className="notice warning dashboard-status">{seller.status === "Rejected" ? `CarMart did not approve this seller account.${seller.moderationReason ? ` Reason: ${seller.moderationReason}` : ""}` : mode === "private" ? "CarMart checks new sellers before their first listing goes live. Your listings stay private until then." : <>Your listings stay private until CarMart approves this dealership. <Link href="/dealership">Check your verification</Link></>}</p>}
+
       {activeTab === "overview" && <>
-        <section className="dashboard-stats" aria-label="Dealer summary">{stats.map(({ label, value, note, icon: Icon, tab }) => <button type="button" className="dashboard-stat-card" key={label} onClick={() => { setActiveTab(tab); if (label === "Pending approvals") setStatusFilter("All"); }}><span><Icon size={20} /></span><div><p>{label}</p><strong>{value}</strong><small>{note}</small></div><TrendingUp size={16} /></button>)}</section>
-        {seller && seller.verificationStatus !== "Verified" && <section className="dash-card"><div className="dash-section-heading"><div><p className="eyebrow">VERIFICATION</p><h2>Dealership verification: {verificationLabel}</h2><p>{seller.moderationReason || "Upload your business document and keep your profile current. Listings go live after both the dealership and listing are approved."}</p></div><div className="dashboard-header-actions"><Link href="/dealership" className="button button-primary button-small"><ShieldCheck size={15} /> Complete KYB</Link><button type="button" className="button button-outline button-small" onClick={() => setActiveTab("profile")}>Seller profile</button></div></div></section>}
-        <section className="dash-card dashboard-quick-actions"><div className="dash-section-heading"><div><p className="eyebrow">SHORTCUTS</p><h2>Quick actions</h2></div></div><div><Link href="/sell"><Plus size={20} /><span><strong>Add vehicle</strong><small>Start a guided listing</small></span></Link><button type="button" onClick={() => setActiveTab("inventory")}><Edit3 size={20} /><span><strong>Edit inventory</strong><small>Price and availability</small></span></button><button type="button" onClick={() => setActiveTab("inquiries")}><MessageSquare size={20} /><span><strong>Respond to inquiries</strong><small>{newInquiries} waiting</small></span></button><button type="button" onClick={() => setActiveTab("profile")}><ShieldCheck size={20} /><span><strong>Dealership profile</strong><small>{verificationLabel}</small></span></button><button type="button" onClick={() => setActiveTab("performance")}><BarChart3 size={20} /><span><strong>View performance</strong><small>Views and engagement</small></span></button></div></section>
-        <div className="dashboard-overview-grid"><section className="dash-card"><div className="dash-section-heading"><div><p className="eyebrow">YOUR INVENTORY</p><h2>Recent vehicles</h2></div><button type="button" onClick={() => setActiveTab("inventory")}>View all</button></div><div className="dashboard-mini-list">{inventory.slice(0, 3).map((item) => <div key={item.vehicle.id}><div className="mini-vehicle-image"><Image src={item.vehicle.images[0] || "/images/vehicle-suv.jpg"} alt="" fill unoptimized={(item.vehicle.images[0] || "").startsWith("/api/")} sizes="64px" /></div><div><strong>{item.vehicle.brand} {item.vehicle.model}</strong><span>{formatPrice(item.price, item.vehicle.priceOnRequest)}</span></div><span className={cn("status-badge", item.status.toLowerCase())}>{item.status}</span></div>)}</div></section><section className="dash-card"><div className="dash-section-heading"><div><p className="eyebrow">CONVERSATIONS</p><h2>Latest inquiries</h2></div><button type="button" onClick={() => setActiveTab("inquiries")}>View all</button></div><div className="dashboard-mini-inquiries">{inquiries.slice(0, 2).map((inquiry) => <button type="button" key={inquiry.id} onClick={() => { setSelectedInquiry(inquiry); setResponse(inquiry.response || `Hello, thank you for your interest in the ${inquiry.vehicle}. `); }}><span className="buyer-avatar">{inquiry.buyer.replace("Demo Buyer ", "")}</span><span><strong>{inquiry.buyer}</strong><small>{inquiry.message}</small></span><ExternalLink size={16} /></button>)}</div></section></div>
+        <section className="dashboard-stats" aria-label="Listings by status">{counts.map((item) => <button type="button" key={item.label} onClick={() => { setStatusFilter(item.filter); setActiveTab("inventory"); }}><strong>{item.value}</strong><span>{item.label}</span></button>)}</section>
+        {inventory.length === 0 ? noListings : <section><div className="dashboard-section-title"><h2>Latest listings</h2><button type="button" className="text-button" onClick={() => { setStatusFilter("All"); setActiveTab("inventory"); }}>All {inventory.length}</button></div><div className="row-list">{inventory.slice(0, 3).map(inventoryRow)}</div></section>}
+        {inquiries.length > 0 && <section><div className="dashboard-section-title"><h2>Latest inquiries</h2><button type="button" className="text-button" onClick={() => setActiveTab("inquiries")}>All {inquiries.length}</button></div><div className="row-list">{inquiries.slice(0, 2).map(inquiryRow)}</div></section>}
       </>}
-      {activeTab === "inventory" && <section><div className="dashboard-section-title"><div><p className="eyebrow">MANAGE YOUR COLLECTION</p><h2>Inventory</h2><p>Update pricing, availability, photos, and resubmissions from any screen.</p></div><Link href="/sell" className="button button-primary button-small"><Plus size={16} /> Add vehicle</Link></div><div className="dashboard-toolbar"><label><Search size={18} /><span className="sr-only">Search inventory</span><input type="search" placeholder="Search your inventory…" value={query} onChange={(event) => setQuery(event.target.value)} /></label><label><span className="sr-only">Filter inventory by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All</option><option>Active</option><option>Pending</option><option>Reserved</option><option>Sold</option><option>Unavailable</option><option>Archived</option></select></label></div><div className="dealer-inventory-grid">{filteredInventory.map(inventoryCard)}</div>{filteredInventory.length === 0 && <div className="dashboard-empty"><Car size={28} /><h3>No vehicles found</h3><p>Try another search or status filter.</p></div>}</section>}
-      {activeTab === "inquiries" && <section><div className="dashboard-section-title"><div><p className="eyebrow">BUYER CONVERSATIONS</p><h2>Inquiries</h2><p>Respond promptly to build buyer confidence.</p></div><span className="status-badge new">{newInquiries} new</span></div><div className="dashboard-inquiry-list">{inquiries.map((inquiry) => inquiryCard(inquiry))}</div></section>}
-      {activeTab === "profile" && <section><div className="dashboard-section-title"><div><p className="eyebrow">DEALERSHIP PROFILE</p><h2>Profile & verification</h2><p>Keep business details accurate and upload your verification document.</p></div><span className="status-badge">{verificationLabel}</span></div>{!seller ? <div className="dashboard-empty"><ShieldCheck size={28} /><h3>Administrator workspace</h3><p>Dealer profile settings apply to dealership accounts.</p></div> : membershipRole && membershipRole !== "Owner" ? <div className="dashboard-empty"><ShieldCheck size={28} /><h3>Profile managed by the dealership owner</h3><p>As {membershipRole}, you can manage assigned listings and inquiries. Verification, documents, staff, and branches are managed in the dealership KYB workspace.</p><Link href="/dealership" className="button button-primary button-small">Open dealership workspace</Link></div> : <div className="dashboard-overview-grid"><section className="dash-card"><div className="dash-section-heading"><div><p className="eyebrow">BUSINESS DETAILS</p><h2>Dealership profile</h2></div></div><form id="dealer-profile-form" className="inquiry-form" onSubmit={saveProfile}><label className="field"><span>Dealership name</span><input className="input" required minLength={2} maxLength={120} value={profileForm.name} onChange={(event) => setProfileForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="field"><span>Physical location</span><input className="input" required minLength={2} maxLength={160} placeholder="Area, city" value={profileForm.area} onChange={(event) => setProfileForm((current) => ({ ...current, area: event.target.value }))} /></label><label className="field"><span>Business phone</span><input className="input" type="tel" required placeholder="+251 9…" value={profileForm.phone} onChange={(event) => setProfileForm((current) => ({ ...current, phone: event.target.value }))} /></label><label className="field"><span>Business email</span><input className="input" type="email" required value={profileForm.email} onChange={(event) => setProfileForm((current) => ({ ...current, email: event.target.value }))} /></label><label className="field"><span>Description (optional)</span><textarea className="textarea" rows={4} maxLength={1000} value={profileForm.description} onChange={(event) => setProfileForm((current) => ({ ...current, description: event.target.value }))} /></label><label className="field"><span>Logo URL (optional)</span><input className="input" type="url" placeholder="https://…" value={profileForm.logoUrl} onChange={(event) => setProfileForm((current) => ({ ...current, logoUrl: event.target.value }))} /></label><button type="submit" className="button button-primary" disabled={profileBusy}>{profileBusy ? "Saving…" : "Save dealership profile"}</button></form></section><section className="dash-card"><div className="dash-section-heading"><div><p className="eyebrow">PRIVATE VERIFICATION</p><h2>Business document</h2></div></div><p className="muted">Upload a PDF, JPEG, PNG, or WebP file up to 2 MB. Documents are stored privately and visible only to your dealership and marketplace administrators.</p>{seller.documentName && <p><a className="text-link" href="/api/dealer/document" target="_blank" rel="noreferrer">View uploaded document · {seller.documentName}</a></p>}{seller.moderationReason && <p className="field-error" role="status">{seller.moderationReason}</p>}<form className="inquiry-form" onSubmit={uploadDocument}><label className="field"><span>Choose verification document</span><input className="input" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setDocumentFile(event.target.files?.[0] || null)} /></label><button type="submit" className="button button-outline" disabled={documentBusy || !documentFile}><Upload size={16} /> {documentBusy ? "Uploading…" : "Upload document"}</button></form><div className="demo-notice">Verification status: <strong>{verificationLabel}</strong>. {verificationLabel === "Verified" ? "Your dealership is verified; approved listings can appear publicly." : "An administrator reviews your profile and document before your listings become public."}</div></section></div>}</section>}
-      {activeTab === "performance" && <section><div className="dashboard-section-title"><div><p className="eyebrow">LISTING INTELLIGENCE</p><h2>Performance</h2><p>Persisted engagement for your inventory.</p></div></div><div className="dashboard-stats performance-stats"><div className="dashboard-stat-card"><span><Eye size={20} /></span><div><p>Total views</p><strong>{totalViews.toLocaleString()}</strong><small>All-time recorded views</small></div></div><div className="dashboard-stat-card"><span><MessageSquare size={20} /></span><div><p>Inquiries</p><strong>{totalInquiries}</strong><small>Saved buyer inquiries</small></div></div><div className="dashboard-stat-card"><span><TrendingUp size={20} /></span><div><p>Conversion</p><strong>{conversion}%</strong><small>Inquiries per view</small></div></div></div><div className="dashboard-performance-grid"><section className="dash-card"><div className="dash-section-heading"><div><p className="eyebrow">BY VEHICLE</p><h2>Listing views</h2></div><strong>{totalViews.toLocaleString()}</strong></div><div className="performance-chart" role="img" aria-label="Persisted listing views by vehicle">{chart.map((item) => <div key={item.vehicle.id}><span style={{ height: `${item.views / maximumViews * 100}%` }}><i>{item.views}</i></span><small>{item.vehicle.brand}</small></div>)}</div></section><section className="dash-card"><div className="dash-section-heading"><div><p className="eyebrow">TOP LISTINGS</p><h2>Most viewed</h2></div></div><div className="top-listings">{inventory.slice(0, 4).map((item) => <div key={item.vehicle.id}><div><span>{item.vehicle.model}</span><strong>{item.views.toLocaleString()}</strong></div><div className="performance-track"><span style={{ width: `${item.views / maximumViews * 100}%` }} /></div></div>)}</div></section></div></section>}
-      <MobileSheet open={Boolean(editItem)} onClose={() => setEditItem(null)} title="Edit vehicle" eyebrow={editItem ? `${editItem.vehicle.brand} ${editItem.vehicle.model}` : "Inventory"} footer={<><button type="button" className="button button-ghost" onClick={() => setEditItem(null)}>Cancel</button><button type="submit" form="dealer-edit-form" className="button button-primary" disabled={busy === "edit"}>{busy === "edit" ? "Saving…" : "Save changes"}</button></>}><form id="dealer-edit-form" className="inquiry-form" onSubmit={saveEdit}><label className="field"><span>Price (ETB)</span><input className="input" type="number" inputMode="numeric" min="1000" required value={editPrice} onChange={(event) => setEditPrice(event.target.value)} /></label><label className="field"><span>Mileage (km)</span><input className="input" type="number" inputMode="numeric" min="0" required value={editMileage} onChange={(event) => setEditMileage(event.target.value)} /></label>{canAssignListings && <label className="field"><span>Assigned sales staff</span><select className="input" value={editStaffUserId} onChange={(event) => setEditStaffUserId(event.target.value)}><option value="">Unassigned (owner/manager only)</option>{initialStaff.filter((staff) => staff.role === "Sales Staff").map((staff) => <option key={staff.userId} value={staff.userId}>{staff.fullName}</option>)}</select><small className="field-hint">Sales Staff only see and respond to listings assigned to them.</small></label>}<p className="filter-privacy-note">Changes are saved to PostgreSQL and are limited to your own listings unless you are an administrator.</p></form></MobileSheet>
-      <MobileSheet open={Boolean(photoItem)} onClose={() => setPhotoItem(null)} title="Manage photos" eyebrow={photoItem ? `${photoItem.vehicle.brand} ${photoItem.vehicle.model}` : "Listing photos"}><div className="admin-review-content">{photoItem && <><div className="photo-grid">{photoItem.vehicle.images.map((image, index) => <article className="photo-card" key={`${image}-${index}`}><div className="photo-preview"><Image src={image} alt={`Listing photo ${index + 1}`} fill unoptimized sizes="180px" /></div><button type="button" className="button button-reject button-small" disabled={busy === `photo-${image.split("?")[0].split("/").pop()}`} onClick={() => removePhoto(photoItem, image, index)}><Trash2 size={15} /> Delete photo</button></article>)}</div><p className="filter-privacy-note">A listing must keep at least one photo. Photo changes are saved to PostgreSQL immediately. To add more photos, submit a new listing draft from the sell wizard.</p></>}</div></MobileSheet>
-      <MobileSheet open={Boolean(selectedInquiry)} onClose={() => setSelectedInquiry(null)} title="Respond to inquiry" eyebrow={selectedInquiry?.vehicle} footer={<><button type="button" className="button button-ghost" onClick={() => setSelectedInquiry(null)}>Cancel</button><button type="submit" form="dealer-response-form" className="button button-primary" disabled={busy === "response"}>{busy === "response" ? "Saving…" : "Save response"}</button></>}><form id="dealer-response-form" className="inquiry-form" onSubmit={sendResponse}><div className="demo-notice">Your response is saved to PostgreSQL. No email, SMS, or WhatsApp message will be delivered.</div><label className="field"><span>Your response</span><textarea className="textarea" rows={6} minLength={2} maxLength={1000} required value={response} onChange={(event) => setResponse(event.target.value)} /></label></form></MobileSheet>
+
+      {activeTab === "inventory" && <section><div className="dashboard-section-title"><h2>{mode === "private" ? "Listings" : "Inventory"}</h2></div>
+        {inventory.length === 0 ? noListings : <>
+          <div className="dashboard-toolbar"><label className="field"><span className="sr-only">Search listings</span><input className="input" type="search" placeholder="Make, model, or year" value={query} onChange={(event) => setQuery(event.target.value)} /></label><label className="field"><span className="sr-only">Filter by status</span><select className="select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="All">All statuses</option>{["Live", "In review", "Needs changes", "Reserved", "Sold", "Hidden", "Archived"].map((status) => <option key={status}>{status}</option>)}</select></label></div>
+          {filtered.length ? <div className="row-list">{filtered.map(inventoryRow)}</div> : <EmptyState title="Nothing matches" action={<button type="button" className="button button-outline" onClick={() => { setQuery(""); setStatusFilter("All"); }}>Show all listings</button>}>Try another word or status.</EmptyState>}
+        </>}
+      </section>}
+
+      {activeTab === "inquiries" && <section><div className="dashboard-section-title"><h2>Inquiries</h2></div>{inquiries.length ? <div className="row-list">{inquiries.map(inquiryRow)}</div> : <EmptyState title="No inquiries yet">Messages from buyers appear here with their phone number or email.</EmptyState>}</section>}
+
+      {activeTab === "profile" && (!canEditProfile || !seller ? <EmptyState title={membershipRole && membershipRole !== "Owner" ? "The owner manages this profile" : "No dealership profile yet"} action={<Link href="/dealership" className="button button-outline">Open dealership verification</Link>}>{membershipRole && membershipRole !== "Owner" ? `You are on staff as ${membershipRole.toLowerCase()}. You can manage listings and inquiries.` : "Register the dealership to create its profile."}</EmptyState> : <section>
+        <div className="dashboard-section-title"><h2>Public profile</h2>{seller.status === "Approved" && <Link href={`/dealerships/${seller.id}`} className="text-link">View as a buyer</Link>}</div>
+        <div className="profile-images"><ImageUpload kind="logo" url={seller.logo} onChange={(logo) => { setSeller((current) => current ? { ...current, logo, logoUrl: logo ? current.logoUrl : null } : current); ok(logo ? "Logo saved." : "Logo removed."); }} /><ImageUpload kind="cover" url={seller.cover} onChange={(cover) => { setSeller((current) => current ? { ...current, cover } : current); ok(cover ? "Cover photo saved." : "Cover photo removed."); }} /></div>
+        <form className="wizard-fields two dashboard-form" onSubmit={saveProfile}>
+          <label className="field"><span>Dealership name</span><input className="input" required minLength={2} maxLength={120} value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} /><small className="field-hint">After approval, the name can only change through a new review.</small></label>
+          <label className="field"><span>Area</span><input className="input" required minLength={2} maxLength={160} placeholder="Bole, Addis Ababa" value={profile.area} onChange={(event) => setProfile({ ...profile, area: event.target.value })} /></label>
+          <label className="field"><span>Phone</span><input className="input" type="tel" required value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value })} /></label>
+          <label className="field"><span>Email</span><input className="input" type="email" required value={profile.email} onChange={(event) => setProfile({ ...profile, email: event.target.value })} /></label>
+          <label className="field wide"><span>About the dealership (optional)</span><textarea className="textarea" rows={4} maxLength={1000} value={profile.description} onChange={(event) => setProfile({ ...profile, description: event.target.value })} /></label>
+          <div className="wide"><button className="button button-primary" type="submit" disabled={busy === "profile"}>{busy === "profile" ? "Saving" : "Save profile"}</button></div>
+        </form>
+        {!membershipRole && <form className="dashboard-form document-form" onSubmit={uploadDocument}><h3>Business document</h3><p className="muted">{seller.documentName ? `Saved: ${seller.documentName}.` : "No document uploaded."} For a verified badge, complete the <Link href="/dealership">dealership verification</Link>.</p><label className="field"><span>PDF or photo</span><input className="input file-input" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setDocumentFile(event.target.files?.[0] || null)} /></label><button className="button button-outline" type="submit" disabled={!documentFile || busy === "document"}>{busy === "document" ? "Uploading" : "Upload document"}</button></form>}
+      </section>)}
+
+      {activeTab === "performance" && <section><div className="dashboard-section-title"><h2>Performance</h2></div>
+        {inventory.length === 0 ? noListings : <><p className="muted performance-summary">{views.toLocaleString("en-US")} views and {inquiryTotal} inquiries across {inventory.length} {inventory.length === 1 ? "listing" : "listings"}. Repeat views from the same person within an hour count once.</p>
+          <table className="data-table"><thead><tr><th scope="col">Listing</th><th scope="col" className="number">Views</th><th scope="col" className="number">Inquiries</th></tr></thead><tbody>{[...inventory].sort((a, b) => b.views - a.views).map((item) => <tr key={item.vehicle.id}><th scope="row">{vehicleTitle(item.vehicle)}</th><td className="number" data-label="Views">{item.views.toLocaleString("en-US")}</td><td className="number" data-label="Inquiries">{item.inquiries}</td></tr>)}</tbody></table></>}
+      </section>}
+
+      <MobileSheet open={Boolean(editItem)} onClose={() => setEditItem(null)} title={editItem ? vehicleTitle(editItem.vehicle) : "Edit price"} footer={<><button type="button" className="button button-ghost" onClick={() => setEditItem(null)}>Cancel</button><button type="submit" form="dealer-edit-form" className="button button-primary" disabled={busy === "edit"}>{busy === "edit" ? "Saving" : "Save"}</button></>}>
+        <form id="dealer-edit-form" className="inquiry-form" onSubmit={saveEdit}>
+          <label className="field"><span>Price (ETB)</span><input className="input" type="number" inputMode="numeric" min="1000" required value={edit.price} onChange={(event) => setEdit({ ...edit, price: event.target.value })} />{editItem?.vehicle.priceOnRequest && <small className="field-hint">This listing shows &ldquo;Price on request&rdquo;. Saving a price here makes it public.</small>}</label>
+          <label className="field"><span>Mileage (km)</span><input className="input" type="number" inputMode="numeric" min="0" required value={edit.mileage} onChange={(event) => setEdit({ ...edit, mileage: event.target.value })} /></label>
+          {canAssign && <label className="field"><span>Assigned to</span><select className="select" value={edit.staff} onChange={(event) => setEdit({ ...edit, staff: event.target.value })}><option value="">Nobody</option>{initialStaff.filter((staff) => staff.role === "Sales Staff").map((staff) => <option key={staff.userId} value={staff.userId}>{staff.fullName}</option>)}</select><small className="field-hint">Sales staff only see the listings assigned to them.</small></label>}
+          {sheetError && <p className="field-error" role="alert">{sheetError}</p>}
+        </form>
+      </MobileSheet>
+      <MobileSheet open={Boolean(selected)} onClose={() => setSelected(null)} title={selected ? `Reply to ${selected.buyer}` : "Reply"} footer={<><button type="button" className="button button-ghost" onClick={() => setSelected(null)}>Cancel</button><button type="submit" form="dealer-response-form" className="button button-primary" disabled={busy === "reply"}>{busy === "reply" ? "Saving" : "Save reply"}</button></>}>
+        <form id="dealer-response-form" className="inquiry-form" onSubmit={sendReply}>
+          <p className="inquiry-message">{selected?.message}</p>
+          <label className="field"><span>Your reply</span><textarea className="textarea" rows={6} minLength={2} maxLength={1000} required value={reply} onChange={(event) => setReply(event.target.value)} /></label>
+          <p className="muted">Buyers who were signed in see this in their CarMart account. CarMart does not send an email or SMS, so contact the buyer on {selected?.contact} as well.</p>
+          {sheetError && <p className="field-error" role="alert">{sheetError}</p>}
+        </form>
+      </MobileSheet>
     </DashboardShell>
   );
 }

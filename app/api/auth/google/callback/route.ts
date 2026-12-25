@@ -1,88 +1,59 @@
 import { NextResponse } from "next/server";
-import { apiError, noStore } from "@/lib/api";
-import { cookies } from "next/headers";
-import { cookieName, cookieOptions } from "@/lib/auth";
-import {
-  googleOAuthConfigured,
-} from "@/lib/oauth";
-import {
-  getOAuthStateCookie,
-  clearOAuthStateCookie,
-  findOrCreateGoogleUser,
-} from "@/lib/oauth-server";
-import { consumeRateLimit } from "@/lib/rateLimit";
+import { cookieName, cookieOptions, getSession } from "@/lib/auth";
+import { googleCredentials, googleOAuthConfigured, oauthSiteUrl } from "@/lib/oauth";
+import { GoogleSignInError, clearOAuthStateCookie, findOrCreateGoogleUser, getOAuthStateCookie, normalizeGoogleUser } from "@/lib/oauth-server";
+import { safeLocalPath } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const siteUrl = oauthSiteUrl(request);
+  const url = new URL(request.url);
+  let next = "";
+  let linking = false;
+  const fail = (code: string) => NextResponse.redirect(linking ? `${siteUrl}/account?error=${code}` : `${siteUrl}/login?error=${code}${next ? `&next=${encodeURIComponent(next)}` : ""}`);
   try {
-    if (!googleOAuthConfigured()) {
-      return NextResponse.json({ error: "Google sign-in is not configured on this marketplace." }, { status: 501, headers: noStore });
-    }
-    const url = new URL(request.url);
+    if (!googleOAuthConfigured()) return fail("google_not_configured");
+    const stored = await getOAuthStateCookie();
+    const session = await getSession();
+    const signedInUserId = session && !session.demo ? session.subject : null;
+    linking = Boolean(signedInUserId);
+    next = safeLocalPath(stored?.next);
+
+    // Cancelling on Google's screen leaves any existing session untouched.
+    const error = url.searchParams.get("error");
+    if (error) return fail(error === "access_denied" ? "google_access_denied" : "google_failed");
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
-    const error = url.searchParams.get("error");
-    const next = url.searchParams.get("next") || "/account";
-    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").trim();
+    if (!code || !state) return fail("google_invalid_response");
+    if (!stored || stored.state !== state) return fail("google_state_mismatch");
 
-    if (error) {
-      const store = await cookies();
-      store.set(cookieName, "", { ...cookieOptions(0), path: "/" });
-      return NextResponse.redirect(`${siteUrl}/login?error=google_${encodeURIComponent(error)}`);
-    }
-    if (!code || !state) {
-      return NextResponse.redirect(`${siteUrl}/login?error=google_invalid_response`);
-    }
-
-    const stored = await getOAuthStateCookie();
-    if (!stored || stored.state !== state) {
-      return NextResponse.redirect(`${siteUrl}/login?error=google_state_mismatch`);
-    }
-
-    const clientId = process.env.GOOGLE_CLIENT_ID;
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-
+    const { clientId, clientSecret } = googleCredentials();
     const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
-        code,
-        client_id: clientId!,
-        client_secret: clientSecret!,
-        redirect_uri: `${siteUrl}/api/auth/google/callback`,
-        grant_type: "authorization_code",
-        code_verifier: stored.codeVerifier,
+        code, client_id: clientId, client_secret: clientSecret, redirect_uri: `${siteUrl}/api/auth/google/callback`,
+        grant_type: "authorization_code", code_verifier: stored.codeVerifier,
       }),
     });
+    const tokens = await tokenResponse.json().catch(() => ({})) as { access_token?: string };
+    if (!tokenResponse.ok || !tokens.access_token) return fail("google_token_exchange_failed");
 
-    const tokens = await tokenResponse.json().catch(() => ({}));
-    if (!tokenResponse.ok) {
-      return NextResponse.redirect(`${siteUrl}/login?error=google_token_exchange_failed`);
-    }
-    const accessToken = tokens.access_token as string | undefined;
-    if (!accessToken) {
-      return NextResponse.redirect(`${siteUrl}/login?error=google_no_access_token`);
-    }
+    const userInfoResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tokens.access_token}` } });
+    if (!userInfoResponse.ok) return fail("google_userinfo_failed");
+    const googleUser = normalizeGoogleUser(await userInfoResponse.json());
 
-    const userInfoResponse = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    const googleUser = await userInfoResponse.json().catch(() => ({}));
-    if (!userInfoResponse.ok || !googleUser.email) {
-      return NextResponse.redirect(`${siteUrl}/login?error=google_userinfo_failed`);
-    }
-
-    const callbackRequest = new Request(url.toString());
-    const { user, session, isNew } = await findOrCreateGoogleUser(googleUser as { sub: string; email: string; email_verified: boolean; name: string }, callbackRequest);
+    const result = await findOrCreateGoogleUser(googleUser, request, signedInUserId);
     await clearOAuthStateCookie();
-
-    const response = NextResponse.redirect(`${siteUrl}${next.startsWith("/") ? next : "/"}`);
-    response.cookies.set(cookieName, session.token, cookieOptions(session.maxAge));
+    const response = NextResponse.redirect(`${siteUrl}${next || (linking ? "/account?google=connected" : result.isNew ? "/account?welcome=1" : "/account")}`);
+    response.cookies.set(cookieName, result.session.token, cookieOptions(result.session.maxAge));
     response.cookies.set("carmart_session_demo", "", cookieOptions(0));
     return response;
   } catch (error) {
-    return apiError(error, "Google sign-in could not be completed.");
+    if (error instanceof GoogleSignInError) return fail(error.code);
+    console.error("Google sign-in could not complete:", error instanceof Error ? error.message : "unknown error");
+    return fail("google_failed");
   }
 }

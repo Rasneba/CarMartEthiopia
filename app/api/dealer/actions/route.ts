@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { apiError, noStore } from "@/lib/api";
+import { getDealershipMembership } from "@/lib/dealerships";
 import { respondToInquiry, updateDealerListing } from "@/lib/repository";
 import { consumeRateLimit } from "@/lib/rateLimit";
 import { logAudit } from "@/lib/audit";
@@ -13,6 +14,8 @@ export async function POST(request: Request) {
     if (!limit.allowed) return NextResponse.json({ error: "Too many dealer actions. Please slow down." }, { status: 429, headers: { ...noStore, "Retry-After": String(limit.retryAfter) } });
     const session = await getSession();
     if (!session) return NextResponse.json({ error: "Dealer authorization required." }, { status: 403, headers: noStore });
+    const manages = session.role === "dealer" || session.role === "admin" || session.accountType === "individual_seller" || Boolean(await getDealershipMembership(session));
+    if (!manages) return NextResponse.json({ error: "A seller or dealer account is required." }, { status: 403, headers: noStore });
     if (Number(request.headers.get("content-length") || 0) > 8000) return NextResponse.json({ error: "Request too large." }, { status: 413, headers: noStore });
     let body: Record<string, unknown>;
     try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400, headers: noStore }); }

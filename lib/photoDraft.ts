@@ -2,6 +2,7 @@ export type StoredDraftPhoto = { id: string; blob: Blob; name: string; type: str
 const DB_NAME = "carmart-private-listing-drafts";
 const STORE_NAME = "photos";
 const DB_VERSION = 1;
+const MAXIMUM_PHOTO_BYTES = 480_000;
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -72,16 +73,30 @@ export async function compressPhoto(file: File): Promise<Blob> {
     width = image.naturalWidth;
     height = image.naturalHeight;
   }
-  const scale = Math.min(1, 1600 / Math.max(width, height));
+  // Eight photos have to fit in one 4 MB upload, so step down until each is small enough.
+  const attempts = [[1600, 0.82], [1600, 0.7], [1280, 0.72], [1024, 0.68]];
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Image compression is not supported by this browser.");
-  context.drawImage(source, 0, 0, canvas.width, canvas.height);
-  if ("close" in source) source.close();
-  if (objectUrl) URL.revokeObjectURL(objectUrl);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
-  if (!blob) throw new Error(`Could not compress ${file.name}.`);
+  let blob: Blob | null = null;
+  try {
+    for (const [edge, quality] of attempts) {
+      const scale = Math.min(1, edge / Math.max(width, height));
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser cannot prepare photos. Try another browser.");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+      blob = await encode("image/webp");
+      // Safari cannot write WebP and silently returns a very large PNG instead.
+      if (blob && blob.type !== "image/webp") blob = await encode("image/jpeg");
+      if (blob && blob.size <= MAXIMUM_PHOTO_BYTES) break;
+    }
+  } finally {
+    if ("close" in source) source.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+  if (!blob) throw new Error(`Could not prepare ${file.name}.`);
   return blob;
 }

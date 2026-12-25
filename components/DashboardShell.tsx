@@ -1,25 +1,31 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
-import { Bell, ExternalLink, ShieldCheck, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { Logo } from "./Logo";
+import { useEffect } from "react";
 
-export type DashboardTab = { id: string; label: string; icon: LucideIcon };
+export type DashboardTab = { id: string; label: string; icon: LucideIcon; count?: number };
 export type DashboardNotification = { title: string; detail: string };
+export type DashboardMessage = { text: string; tone: "success" | "error" } | null;
 
-export function DashboardShell({ role, title, subtitle, tabs, activeTab, onTabChange, actions, notifications = [], children }: { role: "Dealer" | "Admin" | "Dealership"; title: string; subtitle: string; tabs: DashboardTab[]; activeTab: string; onTabChange: (id: string) => void; actions?: React.ReactNode; notifications?: DashboardNotification[]; children: React.ReactNode }) {
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
+export function DashboardShell({ label, title, subtitle, tabs, activeTab, onTabChange, actions, notifications = [], message, onDismiss, children }: { label: string; title: string; subtitle?: string; tabs: DashboardTab[]; activeTab: string; onTabChange: (id: string) => void; actions?: React.ReactNode; notifications?: DashboardNotification[]; message?: DashboardMessage; onDismiss?: () => void; children: React.ReactNode }) {
+  // Confirmations clear themselves. Errors stay until the person has read them.
+  useEffect(() => {
+    if (message?.tone !== "success" || !onDismiss) return;
+    const timer = window.setTimeout(onDismiss, 6000);
+    return () => window.clearTimeout(timer);
+  }, [message, onDismiss]);
+  const buttons = tabs.map(({ id, label: name, icon: Icon, count }) => <button type="button" key={id} onClick={() => onTabChange(id)} aria-current={activeTab === id ? "page" : undefined}><Icon size={18} aria-hidden="true" /><span>{name}</span>{Boolean(count) && <b aria-label={`${count} waiting`}>{count}</b>}</button>);
   return (
-    <div className="dashboard-app">
-      <aside className="dashboard-sidebar"><div className="dashboard-sidebar-brand"><Logo light compact /></div><div className="dashboard-portal-label">{role.toUpperCase()} PORTAL</div><nav aria-label={`${role} dashboard navigation`}>{tabs.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={cn(activeTab === id && "active")} onClick={() => onTabChange(id)} aria-current={activeTab === id ? "page" : undefined}><Icon size={19} /><span>{label}</span></button>)}</nav><div className="dashboard-sidebar-bottom"><Link href="/"><ExternalLink size={17} /> View marketplace</Link><div><ShieldCheck size={18} /><span><strong>{role} workspace</strong><small>Server-verified session</small></span></div></div></aside>
-      <div className="dashboard-main">
-        <header className="dashboard-header"><div><p className="eyebrow">{role.toUpperCase()} WORKSPACE</p><h1>{title}</h1><p>{subtitle}</p></div><div className="dashboard-header-actions">{actions}<div className="dashboard-notifications"><button type="button" className="icon-button" onClick={() => setNotificationsOpen((current) => !current)} aria-label="Open notifications" aria-expanded={notificationsOpen}><Bell size={20} />{notifications.length > 0 && <span>{notifications.length}</span>}</button>{notificationsOpen && <div className="notification-popover"><div><strong>Notifications</strong><button type="button" className="icon-button" onClick={() => setNotificationsOpen(false)} aria-label="Close notifications"><X size={18} /></button></div>{notifications.length ? notifications.map((notification) => <p key={`${notification.title}-${notification.detail}`}><strong>{notification.title}</strong><span>{notification.detail}</span></p>) : <p><strong>No new notifications</strong><span>Your workspace is up to date.</span></p>}<small>Loaded from saved marketplace records</small></div>}</div></div></header>
-        <nav className="dashboard-mobile-tabs" aria-label={`${role} dashboard sections`}>{tabs.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={cn(activeTab === id && "active")} onClick={() => onTabChange(id)} aria-current={activeTab === id ? "page" : undefined}><Icon size={17} /><span>{label}</span></button>)}</nav>
-        <div className="dashboard-content">{children}</div>
-        <footer className="dashboard-demo-footer">Persistent workspace · authorized changes are saved to PostgreSQL.</footer>
+    <div className="container dashboard-app">
+      <header className="dashboard-header"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{actions && <div className="button-row">{actions}</div>}</header>
+      <nav className="dashboard-mobile-tabs" aria-label={`${label} sections`}>{buttons}</nav>
+      <div className="dashboard-body">
+        <nav className="dashboard-sidebar" aria-label={`${label} navigation`}>{buttons}</nav>
+        <div className="dashboard-content">
+          {message && <div className={`dashboard-notice notice ${message.tone}`} role={message.tone === "error" ? "alert" : "status"}><span>{message.text}</span><button type="button" className="text-button" onClick={onDismiss}>Dismiss</button></div>}
+          {activeTab === "overview" && notifications.length > 0 && <section className="dashboard-alerts" aria-labelledby="attention-title"><h2 id="attention-title">Needs your attention</h2><ul>{notifications.map((item) => <li key={`${item.title}-${item.detail}`}><strong>{item.title}</strong><span>{item.detail}</span></li>)}</ul></section>}
+          {children}
+        </div>
       </div>
     </div>
   );

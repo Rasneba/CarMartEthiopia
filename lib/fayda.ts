@@ -1,8 +1,6 @@
-const faydaBaseUrl = process.env.FAYDA_API_BASE_URL;
-const faydaApiKey = process.env.FAYDA_API_KEY;
-
+/** Server only. Client components receive the result as a prop. */
 export function faydaConfigured() {
-  return Boolean(faydaBaseUrl && faydaApiKey);
+  return Boolean(process.env.FAYDA_API_BASE_URL && process.env.FAYDA_API_KEY);
 }
 
 export type FaydaVerificationResult = {

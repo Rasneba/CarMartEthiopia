@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function MobileSheet({ open, onClose, title, eyebrow, children, footer, className }: { open: boolean; onClose: () => void; title: string; eyebrow?: string; children: React.ReactNode; footer?: React.ReactNode; className?: string }) {
+export function MobileSheet({ open, onClose, title,  children, footer, className }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; className?: string }) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -37,15 +38,16 @@ export function MobileSheet({ open, onClose, title, eyebrow, children, footer, c
   }, [open]);
 
   if (!open) return null;
-  return (
+  // Rendered in the body so a fixed parent, such as the contact bar, cannot trap the sheet under the bottom navigation.
+  return createPortal(
     <div className="sheet-layer">
-      <button type="button" className="sheet-backdrop" onClick={onClose} aria-label={`Close ${title}`} />
+      <button type="button" className="sheet-backdrop" tabIndex={-1} onClick={onClose} aria-label={`Close ${title}`} />
       <div className={cn("sheet-panel", className)} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={panel}>
-        <div className="sheet-handle" aria-hidden="true" />
-        <div className="sheet-header"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h2 id={titleId}>{title}</h2></div><button ref={closeRef} type="button" className="icon-button sheet-close" onClick={onClose} aria-label={`Close ${title}`}><X size={22} /></button></div>
+        <div className="sheet-header"><h2 id={titleId}>{title}</h2><button ref={closeRef} type="button" className="icon-button sheet-close" onClick={onClose} aria-label={`Close ${title}`}><X size={22} /></button></div>
         <div className="sheet-body">{children}</div>
         {footer && <div className="sheet-footer">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

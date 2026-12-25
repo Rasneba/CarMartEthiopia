@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { ArrowUpRight, AtSign, MapPin, MessageCircle, Phone, Send } from "lucide-react";
-import { Logo } from "./Logo";
-import { MARKETPLACE_NOTICE } from "@/lib/vehicles";
 import { CONTACT } from "@/lib/contact";
+import { MARKETPLACE_NOTICE } from "@/lib/vehicles";
+import { Logo } from "./Logo";
 
 export function Footer() {
   return (
@@ -11,15 +10,26 @@ export function Footer() {
         <div className="footer-grid">
           <div className="footer-brand">
             <Logo light />
-            <p>A considered marketplace for exceptional vehicles in Ethiopia, connecting serious buyers with verified sellers.</p>
-            <span className="footer-location"><MapPin size={16} /> Addis Ababa, Ethiopia</span>
+            <p>Cars for sale from dealerships and private sellers in Ethiopia, priced in birr. {MARKETPLACE_NOTICE}</p>
           </div>
-          <div className="footer-column"><h3>Explore</h3><Link href="/cars">All vehicles</Link><Link href="/search">Advanced search</Link><Link href="/#brands">Popular brands</Link><Link href="/favorites">Saved vehicles</Link></div>
-          <div className="footer-column"><h3>Marketplace</h3><Link href="/sell">Sell your vehicle</Link><Link href="/dealer">Dealer portal</Link><Link href="/#dealerships">Verified dealers</Link><Link href="/account">My account</Link></div>
-          <div className="footer-column"><h3>Contact</h3><a href={CONTACT.whatsappUrl} target="_blank" rel="noreferrer"><MessageCircle size={15} /> WhatsApp {CONTACT.phoneDisplay}</a><a href={CONTACT.telegramUrl} target="_blank" rel="noreferrer"><Send size={15} /> Telegram {CONTACT.telegramHandle}</a><a href={CONTACT.instagramUrl} target="_blank" rel="noreferrer"><AtSign size={15} /> Instagram {CONTACT.instagramHandle}</a><a href={CONTACT.phoneHref}><Phone size={15} /> {CONTACT.phoneDisplay}</a><span>{CONTACT.hours}</span><div className="footer-socials"><a href={CONTACT.instagramUrl} target="_blank" rel="noreferrer" aria-label="Instagram"><span aria-hidden="true">IG</span></a><a href={CONTACT.telegramUrl} target="_blank" rel="noreferrer" aria-label="Telegram"><span aria-hidden="true">TG</span></a><a href={CONTACT.whatsappUrl} target="_blank" rel="noreferrer" aria-label="WhatsApp"><span aria-hidden="true">WA</span></a></div></div>
+          <nav className="footer-column" aria-label="Buying">
+            <h2>Buying</h2>
+            <Link href="/cars">All cars</Link><Link href="/search">Detailed search</Link><Link href="/dealerships">Dealerships</Link><Link href="/favorites">Saved cars</Link>
+          </nav>
+          <nav className="footer-column" aria-label="Selling">
+            <h2>Selling</h2>
+            <Link href="/sell">List your car</Link><Link href="/dealership">Register a dealership</Link><Link href="/account">Your account</Link>
+          </nav>
+          <div className="footer-column">
+            <h2>Contact</h2>
+            <a href={CONTACT.phoneHref}>{CONTACT.phoneDisplay}</a>
+            <a href={CONTACT.whatsappUrl} target="_blank" rel="noreferrer">WhatsApp</a>
+            <a href={CONTACT.telegramUrl} target="_blank" rel="noreferrer">Telegram</a>
+            <a href={CONTACT.instagramUrl} target="_blank" rel="noreferrer">Instagram</a>
+            <span>{CONTACT.hours}</span>
+          </div>
         </div>
-        <div className="footer-demo">{MARKETPLACE_NOTICE}</div>
-        <div className="footer-bottom"><span>© 2026 CarMart Ethiopia</span><div><Link href="/offline">Offline information</Link><Link href="/admin">Admin</Link></div><Link href="#top" className="back-to-top">Back to top <ArrowUpRight size={15} /></Link></div>
+        <div className="footer-bottom"><span>© {new Date().getFullYear()} CarMart Ethiopia</span><Link href="/offline">Using CarMart offline</Link></div>
       </div>
     </footer>
   );

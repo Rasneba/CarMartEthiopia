@@ -21,6 +21,8 @@ async function smallTargets(page: Page) {
     const style = getComputedStyle(element);
     if (style.display === "none" || style.visibility === "hidden" || element.hasAttribute("disabled")) return [];
     let rect = element.getBoundingClientRect();
+    // A card title covers its whole card with ::after, so the card is the target.
+    if (element.classList.contains("vehicle-title-link") && getComputedStyle(element, "::after").position === "absolute") rect = element.closest(".vehicle-card")!.getBoundingClientRect();
     if (["checkbox", "radio"].includes(element.getAttribute("type") || "") && element.closest("label")) rect = element.closest("label")!.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0 || rect.right <= 0 || rect.left >= innerWidth || rect.width >= 43.5 && rect.height >= 43.5) return [];
     return [{ tag: element.tagName, className: typeof element.className === "string" ? element.className : "", label: (element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80), width: rect.width, height: rect.height }];
@@ -47,19 +49,19 @@ test("WCAG A/AA audit including private workspaces and open mobile dialogs", asy
       await audit(page, "390px open filter sheet", reports);
       await page.keyboard.press("Escape");
       await page.goto(`${baseURL}/cars/mercedes-g63-2023`, { waitUntil: "networkidle" });
-      await page.locator(".mobile-contact-bar").getByRole("button", { name: /Send inquiry/ }).click();
+      await page.locator(".mobile-contact-bar").getByRole("button", { name: /Message/ }).click();
       await audit(page, "390px open inquiry sheet", reports);
       await page.keyboard.press("Escape");
     }
     await context.request.post(`${baseURL}/api/auth/demo`, { data: { role: "dealer" } });
     await page.goto(`${baseURL}/dealer`, { waitUntil: "networkidle" });
     await audit(page, `${width}px dealer overview`, reports);
-    await page.locator(".dashboard-mobile-tabs:visible, .dashboard-sidebar:visible").getByRole("button", { name: "Inventory", exact: true }).click();
+    await page.locator(".dashboard-mobile-tabs:visible, .dashboard-sidebar:visible").getByRole("button", { name: /^Inventory/ }).click();
     await audit(page, `${width}px dealer inventory`, reports);
     await context.request.post(`${baseURL}/api/auth/demo`, { data: { role: "admin" } });
     await page.goto(`${baseURL}/admin`, { waitUntil: "networkidle" });
     await audit(page, `${width}px admin overview`, reports);
-    await page.locator(".dashboard-mobile-tabs:visible, .dashboard-sidebar:visible").getByRole("button", { name: "Listings", exact: true }).click();
+    await page.locator(".dashboard-mobile-tabs:visible, .dashboard-sidebar:visible").getByRole("button", { name: /^Listings/ }).click();
     await page.getByRole("button", { name: "Review listing" }).first().click();
     await audit(page, `${width}px admin listing review dialog`, reports);
     await context.close();

@@ -19,7 +19,13 @@ export type Vehicle = {
   description: string;
   features: string[];
   images: string[];
+  trim?: string;
+  interiorColor?: string;
+  importStatus?: string;
+  registrationStatus?: string;
+  contactPublic?: boolean;
   seller: {
+    id?: string;
     name: string;
     kind: "Dealership" | "Private seller";
     verified: boolean;
@@ -36,8 +42,15 @@ export type Vehicle = {
   moderationReason?: string | null;
   priceOnRequest?: boolean;
   createdAt: string;
+  updatedAt?: string;
   views: number;
 };
+
+export const bodyTypes = ["SUV", "Sedan", "Coupe", "Pickup"] as const;
+export const conditions = ["New", "Used", "Certified pre-owned"] as const;
+export const transmissions = ["Automatic", "Manual", "CVT", "Dual-clutch"] as const;
+export const fuels = ["Petrol", "Diesel", "Hybrid", "Electric"] as const;
+export const NO_PHOTO = "/images/no-photo.png";
 
 const demoSeller = (name: string, verified = true) => ({
   name,
@@ -286,12 +299,6 @@ for (const vehicle of imported) {
   if (!models.includes(vehicle.model)) models.push(vehicle.model);
 }
 
-export const dealerships = [
-  { name: "Bole Motors", area: "Bole · Addis Ababa", listings: 18, rating: "4.9", initials: "BM" },
-  { name: "Summit Auto Gallery", area: "Old Airport · Addis Ababa", listings: 12, rating: "4.8", initials: "SA" },
-  { name: "CarMart Certified", area: "Marketplace inspected", listings: 9, rating: "5.0", initials: "CC" },
-];
-
 export function getVehicle(id: string) {
   return vehicles.find((vehicle) => vehicle.id === id);
 }
@@ -305,4 +312,41 @@ export function formatMileage(mileage: number) {
   return `${new Intl.NumberFormat("en-US").format(mileage)} km`;
 }
 
-export const MARKETPLACE_NOTICE = "Listings are provided by sellers. Confirm vehicle condition, ownership documents, and payment terms before purchase.";
+/** A used car recorded with 0 km means the seller did not state the mileage. */
+export function mileageLabel(vehicle: Pick<Vehicle, "mileage" | "condition">) {
+  if (vehicle.mileage > 0) return formatMileage(vehicle.mileage);
+  return vehicle.condition === "New" ? "0 km" : "Mileage not stated";
+}
+
+export function vehicleTitle(vehicle: Pick<Vehicle, "year" | "brand" | "model" | "trim">) {
+  return `${vehicle.year} ${vehicle.brand} ${vehicle.model}${vehicle.trim ? ` ${vehicle.trim}` : ""}`;
+}
+
+/** Omits the country because every listing on the marketplace is in Ethiopia. */
+export function locationLabel(location: string) {
+  return location.replace(/,\s*Ethiopia$/i, "");
+}
+
+export function formatDate(value: string) {
+  return new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+// The Telegram import filled gaps with defaults: seat counts the posts never
+// mentioned and one identical equipment list. Those are not facts about the car.
+const importedFeatureDefaults = "Air conditioning|Power windows|Bluetooth connectivity|Reverse camera|Alloy wheels|Cruise control";
+const isImported = (vehicle: Pick<Vehicle, "id">) => vehicle.id.startsWith("tg-");
+
+export function statedFeatures(vehicle: Vehicle) {
+  if (isImported(vehicle) && [...vehicle.features].sort().join("|") === importedFeatureDefaults.split("|").sort().join("|")) return [];
+  return vehicle.features;
+}
+
+export function statedSeats(vehicle: Vehicle) {
+  return isImported(vehicle) ? null : vehicle.seats;
+}
+
+export function statedColor(vehicle: Vehicle) {
+  return /^(as shown|clean)$/i.test(vehicle.color.trim()) ? null : vehicle.color;
+}
+
+export const MARKETPLACE_NOTICE = "Sellers write their own listings. Inspect the vehicle and check its ownership documents before you pay.";

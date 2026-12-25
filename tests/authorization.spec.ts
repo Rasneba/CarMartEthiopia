@@ -21,7 +21,7 @@ test("page and API authorization matrix for anonymous, customer, dealer, and adm
       else {
         expect(url.pathname, `${role} should be redirected from ${route}`).toBe("/login");
         expect(url.searchParams.get("next")).toBe(route);
-        if (role) await expect(page.getByText(/does not authorize this workspace/)).toBeVisible();
+        if (role) await expect(page.getByText(/cannot open that page/)).toBeVisible();
       }
     }
     const admin = await context.request.post(`${baseURL}/api/admin/moderation`, { data: adminDecision });
