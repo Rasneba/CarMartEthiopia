@@ -1,5 +1,6 @@
 import { table, transaction, type QueryExecutor } from "@/lib/db";
 import { vehicles, type Vehicle } from "@/lib/vehicles";
+import { isPhotoReviewListing, photoReviewNote } from "@/lib/photoReview";
 
 const users = [
   { id: "demo-customer", email: "customer@example.com", name: "Demo Customer", role: "customer", status: "Active" },
@@ -38,8 +39,13 @@ const sellerByName: Record<string, string> = {
   "Sar Bet Auto": "seller-sarbet",
 };
 
-type SeedListing = { id: string; vehicle: Vehicle; sellerId: string; status: string; moderationStatus: string };
-const listingSeeds: SeedListing[] = vehicles.map((vehicle) => ({ id: vehicle.id, vehicle, sellerId: sellerByName[vehicle.seller.name], status: "Active", moderationStatus: "Approved" }));
+type SeedListing = { id: string; vehicle: Vehicle; sellerId: string; status: string; moderationStatus: string; moderationReason?: string };
+// Listings whose imported photos show a different car are held back from public
+// pages, exactly as db/migrations/006_photo_review_hold.sql does for databases
+// that already exist. See lib/photoReview.ts.
+const listingSeeds: SeedListing[] = vehicles.map((vehicle) => isPhotoReviewListing(vehicle.id)
+  ? { id: vehicle.id, vehicle, sellerId: sellerByName[vehicle.seller.name], status: "Active", moderationStatus: "Rejected", moderationReason: photoReviewNote(vehicle.id) || undefined }
+  : { id: vehicle.id, vehicle, sellerId: sellerByName[vehicle.seller.name], status: "Active", moderationStatus: "Approved" });
 listingSeeds.push(
   { id: "dealer-pending-1", vehicle: vehicles[0], sellerId: "seller-bole", status: "Pending", moderationStatus: "Pending" },
   { id: "dealer-sold-1", vehicle: vehicles[0], sellerId: "seller-bole", status: "Sold", moderationStatus: "Approved" },
@@ -67,9 +73,9 @@ async function insertListing(executor: QueryExecutor, seed: SeedListing) {
   const { vehicle } = seed;
   const lifecycle = seed.moderationStatus === "Rejected" ? "Rejected" : seed.status === "Active" && seed.moderationStatus === "Approved" ? "Published" : seed.status === "Sold" ? "Sold" : seed.status === "Pending" || seed.moderationStatus === "Pending" ? "Pending Review" : "Archived";
   await executor.query(
-    `INSERT INTO ${table("listings")} (id,seller_id,brand,model,year,price,mileage,location,condition,type,transmission,fuel,drivetrain,engine,color,seats,description,features,status,moderation_status,lifecycle_status,featured,views,created_at,updated_at,is_demo,contact_public)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,$21,$22,$23,$24,$24,$25,$26) ON CONFLICT (id) DO NOTHING`,
-    [seed.id, seed.sellerId, vehicle.brand, vehicle.model, vehicle.year, vehicle.price, vehicle.mileage, vehicle.location, vehicle.condition, vehicle.type, vehicle.transmission, vehicle.fuel, vehicle.drivetrain, vehicle.engine, vehicle.color, vehicle.seats, vehicle.description, JSON.stringify(vehicle.features), seed.status, seed.moderationStatus, lifecycle, Boolean(vehicle.featured), vehicle.views, new Date(`${vehicle.createdAt}T12:00:00.000Z`), seed.sellerId !== marketplaceSellerId, seed.sellerId === marketplaceSellerId],
+    `INSERT INTO ${table("listings")} (id,seller_id,brand,model,year,price,mileage,location,condition,type,transmission,fuel,drivetrain,engine,color,seats,description,features,status,moderation_status,moderation_reason,lifecycle_status,featured,views,created_at,updated_at,is_demo,contact_public)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,$21,$22,$23,$24,$25,$25,$26,$27) ON CONFLICT (id) DO NOTHING`,
+    [seed.id, seed.sellerId, vehicle.brand, vehicle.model, vehicle.year, vehicle.price, vehicle.mileage, vehicle.location, vehicle.condition, vehicle.type, vehicle.transmission, vehicle.fuel, vehicle.drivetrain, vehicle.engine, vehicle.color, vehicle.seats, vehicle.description, JSON.stringify(vehicle.features), seed.status, seed.moderationStatus, seed.moderationReason || null, lifecycle, Boolean(vehicle.featured), vehicle.views, new Date(`${vehicle.createdAt}T12:00:00.000Z`), seed.sellerId !== marketplaceSellerId, seed.sellerId === marketplaceSellerId],
   );
   for (const [index, sourceUrl] of vehicle.images.entries()) {
     await executor.query(

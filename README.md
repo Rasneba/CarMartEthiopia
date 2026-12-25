@@ -58,6 +58,15 @@ PGlite is intended for local/integration use. Use PostgreSQL for shared or deplo
 
 Keep credentials in `.env.local` (gitignored) or Vercel's secret environment variables, never in source or chat. Rotate the database credential after the initial setup and whenever it may have been exposed. Use a dedicated demo database and back up important data before automatic migrations.
 
+## Listings withheld for a photo check
+
+Part of the Telegram import paired listings with another car's photo set, so 21 of the 50 imported listings show the wrong car on their card and in the gallery. Those listings are withheld from public pages instead of being shown with misleading photos:
+
+- The records stay in the database with their price, specifications and photos. Availability is untouched.
+- They are marked `moderation_status = 'Rejected'` with a note naming the car the photos actually show, so their seller and administrators still see them in their dashboards.
+- `lib/photoReview.ts` is the list and the note text. `db/migrations/006_photo_review_hold.sql` applies the same hold to databases that already exist, as a one-time correction.
+- Restoring a listing: the admin approves it again under Admin → Listings → Rejected once the photos are correct.
+
 ## Photo limits and storage
 
 Each submission accepts 1–8 WebP/JPEG/PNG photos, at most 2.5 MB per compressed photo and 4 MB compressed total. The route checks MIME types and file signatures. This deliberate Vercel-compatible limit stores bytes in PostgreSQL; larger production media workloads should move to direct-to-blob uploads with authorized playback and lifecycle rules.

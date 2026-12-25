@@ -12,9 +12,10 @@ async function main() {
   const accounts = await import("@/lib/accounts");
   const repository = await import("@/lib/repository");
   const { RepositoryError } = repository;
+  const { photoReviewIds, photoReviewNote } = await import("@/lib/photoReview");
   const schema = db.databaseSchema();
   const migrated = await applyMigrations(schema);
-  assert.equal(migrated.version, 5);
+  assert.equal(migrated.version, 6);
   await applyMigrations(schema);
   await seedDatabase();
   await seedDatabase();
@@ -38,15 +39,31 @@ async function main() {
   const publicId = "tg-435208-suzuki-dzire-2022";
   const secondPublicId = "tg-435213-byd-song-plus-2025";
 
+  // 50 imported listings minus the 21 held back because their photos show a
+  // different vehicle (lib/photoReview.ts).
+  assert.equal(photoReviewIds.length, 21);
   const publicListings = await repository.getPublicVehicles();
-  assert.equal(publicListings.length, 50);
+  assert.equal(publicListings.length, 29);
+  assert.equal(publicListings.some((vehicle) => photoReviewIds.includes(vehicle.id)), false, "listings with the wrong photos must never be public");
+  const held = await db.query<{ id: string; moderation_status: string; moderation_reason: string | null; status: string }>(
+    `SELECT id,moderation_status,moderation_reason,status FROM ${db.table("listings")} WHERE id = ANY($1::text[]) ORDER BY id`, [photoReviewIds],
+  );
+  assert.equal(held.rows.length, photoReviewIds.length, "every held listing is kept in the database");
+  for (const row of held.rows) {
+    assert.equal(row.moderation_status, "Rejected", `${row.id} must be withheld from public pages`);
+    assert.equal(row.moderation_reason, photoReviewNote(row.id), `${row.id} carries the photo note`);
+    assert.equal(row.status, "Active", `${row.id} keeps its availability and price`);
+    assert.equal(await repository.getVehicleForActor(row.id, null), null, `${row.id} is not public`);
+    assert.equal((await repository.getVehicleForActor(row.id, admin))?.id, row.id, `${row.id} stays visible to administrators`);
+  }
+  console.log("✓ listings with another vehicle's photos are withheld but kept");
   assert.equal(publicListings.every((vehicle) => !["+251911000000", "251911000000", "+251911111111", "251900000000"].includes(vehicle.seller.phone) && !["251911000000", "251911111111", "251900000000"].includes(vehicle.seller.whatsapp)), true, "placeholder seller contacts must not be exposed publicly");
   assert.equal(publicListings.some((vehicle) => vehicle.seller.whatsapp === "251911282070" && vehicle.seller.phone === "+251911282070"), true, "authorized CarMart Ethiopia contact is exposed on its public listings");
   assert.equal(publicListings.some((vehicle) => vehicle.id === "dealer-pending-1"), false);
   assert.equal(await repository.getVehicleForActor("dealer-pending-1", null), null);
   assert.equal(await repository.getVehicleForActor(demoId, null), null, "seeded demo listings must never be public");
   assert.equal((await repository.getVehicleForActor(demoId, admin))?.id, demoId, "seeded demo listings are kept");
-  assert.deepEqual((await repository.getPublicDealerships()).map((dealer) => [dealer.id, dealer.badge, dealer.listings]), [["seller-carmart-ethiopia", "", 50]], "no dealership shows a badge without an approved case");
+  assert.deepEqual((await repository.getPublicDealerships()).map((dealer) => [dealer.id, dealer.badge, dealer.listings]), [["seller-carmart-ethiopia", "", 29]], "no dealership shows a badge without an approved case");
   assert.equal((await repository.getVehicleForActor("dealer-pending-1", dealer))?.id, "dealer-pending-1");
   assert.equal(await repository.getVehicleForActor("dealer-pending-1", otherDealer), null);
   console.log("✓ public catalog and authorized pending-listing previews");
